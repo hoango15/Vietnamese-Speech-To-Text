@@ -159,6 +159,9 @@ export interface Minutes {
   project_title?: string;
   meeting_title: string;
   meeting_date: string | null;
+  meeting_time?: string | null;
+  participants?: string[];
+  notes_text?: string;
   summary_text: string;
   version_no: number;
   llm_model_name: string;
@@ -169,10 +172,11 @@ export interface Minutes {
   }[];
   decisions: { decision_text: string; source_start_ms?: number | null }[];
   action_items: {
+    item_title?: string | null;
     item_description: string;
     assignee_name?: string;
     due_date?: string | null;
-    action_item_status_code: string;
+    action_item_status_code: string | null;
     source_start_ms?: number | null;
   }[];
   created_at: string;
