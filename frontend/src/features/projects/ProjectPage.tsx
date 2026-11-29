@@ -43,15 +43,17 @@ export default function ProjectPage() {
     if (!editorDirty) setResultVersion(version => version + 1);
   }, [project.reload, media.reload, editorDirty]);
   const sources = media.data?.items.filter(item => item.media_kind_code.startsWith("ORIGINAL_")) ?? [];
-  const current = sources.find(item => item.media_file_id === params.get("media")) ?? sources.find(item => item.is_current) ?? sources[0];
+  const requestedMedia = params.get("media");
+  const current = requestedMedia ? sources.find(item => item.media_file_id === requestedMedia)
+    : sources.find(item => item.is_current) ?? sources[0];
   useEffect(() => {
     // Keep OCR attached to this source if processing changes the server's current file.
-    if (ocrTab && current && params.get("media") !== current.media_file_id) setParams(previous => {
+    if (ocrTab && current && !requestedMedia) setParams(previous => {
       const next = new URLSearchParams(previous);
       next.set("media", current.media_file_id);
       return next;
     }, { replace: true });
-  }, [ocrTab, current?.media_file_id, params, setParams]);
+  }, [ocrTab, current?.media_file_id, requestedMedia, setParams]);
   const seek = (ms: number) => {
     if (mediaRef.current) { mediaRef.current.currentTime = ms / 1000; mediaRef.current.focus(); }
   };
@@ -59,6 +61,14 @@ export default function ProjectPage() {
   if (project.error) return <ErrorBox error={project.error} retry={project.reload} />;
   const p = project.data;
   if (!p) return null;
+  if (!p.deleted_at && !history && !overview && media.data && requestedMedia && !current) {
+    const fallback = new URLSearchParams(params);
+    fallback.delete("media");
+    return <div className="card panel stack">
+      <ErrorBox error="Tệp nguồn đã chọn không tồn tại hoặc không thuộc dự án. Hãy chọn lại tệp." />
+      <Link className="button secondary" to={`/projects/${p.project_id}?${fallback}`}>Mở nguồn mặc định</Link>
+    </div>;
+  }
   return <>
     <Link className="back-link" to="/projects"><ArrowLeft size={16} />Tất cả dự án</Link>
     <PageTitle title={p.project_title} subtitle={p.deleted_at ? "Dự án đã nằm trong thùng rác." : p.project_description || "Quản lý tệp nguồn của dự án."}>

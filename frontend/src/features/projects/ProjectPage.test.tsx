@@ -447,7 +447,7 @@ it("keeps an unsaved OCR draft after one cancelled navigation and allows confirm
 it.each([
   { dirty: false, initialMedia: "" },
   { dirty: true, initialMedia: "" },
-  { dirty: true, initialMedia: "&media=removed-source" },
+  { dirty: true, initialMedia: "&media=i1" },
 ])("refreshes clean OCR after processing and preserves drafts: %j", async ({ dirty, initialMedia }) => {
   vi.useFakeTimers();
   let completed = false;
@@ -472,4 +472,24 @@ it.each([
   expect(host.querySelector<HTMLTextAreaElement>(".ocr-text")?.value).toBe(dirty ? "Bản nháp OCR" : "OCR mới");
   expect(host.querySelector<HTMLSelectElement>('[aria-label="Chọn tệp xem trước"]')?.value).toBe("i1");
   expect(ocrReads).toBe(dirty ? 1 : 2);
+});
+
+it.each(["missing-image", "derived-image"])("rejects explicit OCR source %s until default recovery is selected", async selected => {
+  const requests: string[] = [];
+  await mount(url => {
+    requests.push(url);
+    if (url.endsWith("/media")) return Response.json({ items: [image, { ...image, media_file_id: "derived-image", media_kind_code: "OCR_TEXT", is_current: false }], total: 2 });
+    if (url.endsWith("/download")) return new Response(new Blob(["image"], { type: "image/png" }));
+    if (url.includes("/ocr?")) return Response.json(ocr);
+    return Response.json({ items: [], total: 0 });
+  }, {}, `/projects/p1?tab=ocr&media=${selected}`);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Tệp nguồn đã chọn không tồn tại");
+  expect(new URLSearchParams(window.location.search).get("media")).toBe(selected);
+  expect(host.querySelector(".ocr-text")).toBeNull();
+  expect(requests.some(url => url.includes("/ocr") || url.endsWith("/download"))).toBe(false);
+  const recover = [...host.querySelectorAll<HTMLAnchorElement>("a")].find(link => link.textContent === "Mở nguồn mặc định");
+  expect(recover).toBeDefined();
+  await act(() => recover!.click());
+  expect(host.querySelector<HTMLTextAreaElement>(".ocr-text")?.value).toBe("Ảnh thứ nhất");
+  expect(new URLSearchParams(window.location.search).get("media")).toBe("i1");
 });

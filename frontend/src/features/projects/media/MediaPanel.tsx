@@ -32,7 +32,8 @@ export function MediaPanel({ project, media, loading, error, reload, disabled = 
     [rotation, setRotation] = useState(0),
     action = useAction();
   const sources = media.filter(item => item.media_kind_code.startsWith("ORIGINAL_"));
-  const current = sources.find(item => item.media_file_id === selected) ?? sources.find(item => item.is_current) ?? sources[0];
+  const current = selected ? sources.find(item => item.media_file_id === selected)
+    : sources.find(item => item.is_current) ?? sources[0];
   const url = source?.id === current?.media_file_id ? source?.url : "";
   useEffect(() => {
     if (loading || error) setReadyMedia(null);
