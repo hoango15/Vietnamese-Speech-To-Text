@@ -18,6 +18,7 @@ OCR dùng ảnh gốc được chọn trong dự án. Có thể mở văn bản 
 - Kết quả OCR sạch cập nhật sau khi xử lý hoàn tất; bản nháp chưa lưu và ảnh đang chọn được giữ nguyên.
 - Lịch sử chỉ đọc, có revision, thời gian và nội dung từng snapshot; không thay thế bản đang chỉnh và không có thao tác khôi phục.
 - Khi upload đang chạy trong tab Tệp nguồn, vùng OCR chuyển sang chỉ đọc. Có bản nháp chưa lưu thì phải lưu hoặc bỏ trước khi bắt đầu thay nguồn.
+- Khi tải lại danh sách nguồn, tạm khóa chỉnh OCR và chỉ chọn nguồn mặc định sau khi nhận danh sách mới. Xóa ảnh đang chọn sẽ mở ảnh còn lại hoặc trạng thái chưa có nguồn; không ghim lại ảnh đã xóa.
 
 ## Hợp đồng API
 

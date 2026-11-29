@@ -5,7 +5,10 @@ import { message } from "../lib/errors";
 export function useResource<T>(path: string | null, empty404 = false) {
   const [state, setState] = useState({ path, data: null as T | null, error: "", loading: Boolean(path) }),
     [count, setCount] = useState(0);
-  const reload = useCallback(() => setCount((n) => n + 1), []);
+  const reload = useCallback(() => {
+    setState((old) => ({ ...old, loading: true }));
+    setCount((n) => n + 1);
+  }, []);
   const setData = useCallback((data: T | null) => {
     setState((old) => ({ ...old, path, data }));
   }, [path]);

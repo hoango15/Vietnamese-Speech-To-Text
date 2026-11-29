@@ -557,3 +557,33 @@ it.each([true, false])("locks navigation during OCR save and releases it after s
   await act(() => projectTab("Lịch sử xử lý").click());
   expect(window.location.search).toContain("tab=jobs");
 });
+
+it.each([true, false])("does not repin a deleted image while source refresh is pending, remaining=%s", async hasRemaining => {
+  let deleted = false;
+  let finish!: (response: Response) => void;
+  const second = { ...image, media_file_id: "i2", file_name: "second.png", is_current: false };
+  await mount((url, options) => {
+    if (options.method === "DELETE") { deleted = true; return new Response(null, { status: 204 }); }
+    if (url.endsWith("/media")) return deleted ? new Promise<Response>(resolve => { finish = resolve; })
+      : Response.json({ items: [image, second], total: 2 });
+    if (url.endsWith("/download")) return new Response(new Blob(["image"], { type: "image/png" }));
+    if (url.includes("/ocr?")) return Response.json({ ...ocr, text: url.includes("i2") ? "Ảnh thứ hai" : ocr.text });
+    return Response.json({ items: [], total: 0 });
+  }, {}, "/projects/p1?tab=content&media=i1");
+  vi.stubGlobal("confirm", () => true);
+  await act(() => host.querySelector<HTMLButtonElement>('[aria-label="Xóa tệp nguồn"]')!.click());
+  try {
+    expect(new URLSearchParams(window.location.search).get("media")).not.toBe("i1");
+    const oldEditor = host.querySelector<HTMLTextAreaElement>(".ocr-text");
+    expect(!oldEditor || oldEditor.readOnly).toBe(true);
+  } finally {
+    await act(async () => finish(Response.json({ items: hasRemaining ? [{ ...second, is_current: true }] : [], total: hasRemaining ? 1 : 0 })));
+  }
+  expect(host.textContent).not.toContain("Tệp nguồn đã chọn không tồn tại");
+  expect(new URLSearchParams(window.location.search).get("media")).toBe(hasRemaining ? "i2" : null);
+  if (hasRemaining) expect(host.querySelector<HTMLTextAreaElement>(".ocr-text")?.value).toBe("Ảnh thứ hai");
+  else {
+    expect(host.querySelector(".ocr-text")).toBeNull();
+    expect(host.textContent).toContain("Thêm tệp để bắt đầu");
+  }
+});

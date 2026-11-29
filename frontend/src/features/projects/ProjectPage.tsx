@@ -52,12 +52,12 @@ export default function ProjectPage() {
   const showOCR = ocrTab || imageContent;
   useEffect(() => {
     // Keep OCR attached to this source if processing changes the server's current file.
-    if (showOCR && current && !requestedMedia) setParams(previous => {
+    if (showOCR && current && !requestedMedia && !media.loading && !media.error) setParams(previous => {
       const next = new URLSearchParams(previous);
       next.set("media", current.media_file_id);
       return next;
     }, { replace: true });
-  }, [showOCR, current?.media_file_id, requestedMedia, setParams]);
+  }, [showOCR, current?.media_file_id, requestedMedia, media.loading, media.error, setParams]);
   const seek = (ms: number) => {
     if (mediaRef.current) { mediaRef.current.currentTime = ms / 1000; mediaRef.current.focus(); }
   };
@@ -73,7 +73,7 @@ export default function ProjectPage() {
       <Link className="button secondary" to={`/projects/${p.project_id}?${fallback}`}>Mở nguồn mặc định</Link>
     </div>;
   }
-  const editorProject = sourceBusy ? { ...p, can_edit: false } : p;
+  const editorProject = sourceBusy || media.loading ? { ...p, can_edit: false } : p;
   return <>
     <Link className="back-link" to="/projects"><ArrowLeft size={16} />Tất cả dự án</Link>
     <PageTitle title={p.project_title} subtitle={p.deleted_at ? "Dự án đã nằm trong thùng rác." : p.project_description || "Quản lý tệp nguồn của dự án."}>
