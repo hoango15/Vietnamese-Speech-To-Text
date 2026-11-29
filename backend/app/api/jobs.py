@@ -55,6 +55,8 @@ class JobBody(StrictBody):
     is_diarization_requested:bool=False
     expected_speaker_count:int|None=Field(default=None,ge=1,le=20)
     requested_exports:list[Literal['TXT','SRT','VTT']]=Field(default_factory=list,max_length=3)
+    confirmed_credits:int|None=Field(default=None,ge=0)
+    admin_asr_provider:Literal['colab','deepgram']|None=None
 
 
 def prepare_job(conn,user,pid,body,job_kind=None):
@@ -83,13 +85,32 @@ def prepare_job(conn,user,pid,body,job_kind=None):
 
 def create_job(conn,user,pid,body,job_kind=None):
     media,kind,model=prepare_job(conn,user,pid,body,job_kind)
-    if kind=='TRANSCRIBE':
+    from ..services import paid_asr
+    if body.admin_asr_provider and user['user_role_code'] != 'ADMIN':
+        raise HTTPException(403, 'Chỉ quản trị viên được chọn dịch vụ nhận dạng.')
+    if kind=='TRANSCRIBE' and body.admin_asr_provider=='deepgram':
+        if not paid_asr.ready():raise HTTPException(503,'Deepgram chưa được cấu hình trên máy chủ.')
+        model=paid_asr.MODEL
+    elif kind=='TRANSCRIBE' and body.admin_asr_provider=='colab':
+        model='colab-whisper'
+    if kind=='TRANSCRIBE' and body.payment_id:
         from .payments import require_payment
         require_payment(conn,user,pid,body)
+        if paid_asr.enabled() and not body.admin_asr_provider:
+            if not paid_asr.ready():raise HTTPException(503,'Deepgram chưa được cấu hình trên máy chủ.')
+            model=paid_asr.MODEL
     row=one(conn,'''INSERT INTO processing_job(project_id,media_file_id,requested_by_user_id,glossary_id,asr_model_name,is_minutes_requested,job_kind,is_diarization_requested,expected_speaker_count)
         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *''',(pid,body.media_file_id,user['user_id'],body.glossary_id,model,body.is_minutes_requested and kind=='TRANSCRIBE',kind,body.is_diarization_requested,body.expected_speaker_count if body.is_diarization_requested else None))
     if kind=='TRANSCRIBE' and body.payment_id:
         conn.execute('UPDATE payment SET job_id=%s,updated_at=now() WHERE payment_id=%s',(row['job_id'],body.payment_id))
+    elif kind=='TRANSCRIBE':
+        from ..core import config
+        if config.VNPAY_ENABLED:
+            from ..services.resources import consume_resources
+            entry = consume_resources(conn,user,pid,media,row['job_id'],body.confirmed_credits)
+            if entry=='PROCESS' and paid_asr.enabled():
+                row = one(conn,'UPDATE processing_job SET asr_model_name=%s WHERE job_id=%s RETURNING *',
+                          (paid_asr.MODEL,row['job_id']))
     conn.execute("UPDATE project SET project_status_code='PROCESSING' WHERE project_id=%s",(pid,))
     event(conn,row['job_id'],'QUEUED',{'kind':kind})
     if body.requested_exports:
@@ -103,8 +124,8 @@ def start(project_id:UUID,body:JobBody,user=Depends(current_user)):
     with connection() as conn:row=create_job(conn,user,project_id,body)
     enqueue(row['job_id'])
     with connection() as conn:return job_data(conn,one(conn,'SELECT * FROM processing_job WHERE job_id=%s',(row['job_id'],)))
-    
-    
+
+
 @router.get('/projects/{project_id}/jobs')
 def list_jobs(project_id:UUID,q:str='',status:Literal['QUEUED','RUNNING','SUCCEEDED','FAILED','CANCELED']|None=None,
               page:int=1,page_size:int=20,user=Depends(current_user)):
@@ -188,6 +209,8 @@ def cancel(job_id:UUID,user=Depends(current_user)):
         current=one(conn,'SELECT * FROM processing_job WHERE job_id=%s',(job_id,))
         if current['job_status_code'] not in ('QUEUED','RUNNING'):raise HTTPException(409,'Chỉ hủy được tác vụ đang chờ hoặc đang chạy')
         row=one(conn,"UPDATE processing_job SET job_status_code='CANCELED',finished_at=GREATEST(now(),started_at) WHERE job_id=%s RETURNING *",(job_id,))
+        conn.execute("""UPDATE job_stage SET stage_status_code='CANCELED',finished_at=GREATEST(now(),started_at)
+            WHERE job_id=%s AND stage_status_code IN ('PENDING','RUNNING')""", (job_id,))
         project_status(conn,row['project_id'],'DRAFT')
         event(conn,job_id,'CANCELED',{})
         return job_data(conn,row)
