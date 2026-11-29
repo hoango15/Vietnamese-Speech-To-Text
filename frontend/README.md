@@ -12,7 +12,7 @@ npm ci
 npm run dev
 ```
 
-Mở `http://localhost:5173/login`. Bấm **Đăng ký** để chuyển sang form tạo tài khoản.
+Mở `http://localhost:5173/login`. Bấm **Đăng ký** để tạo tài khoản qua OTP email hoặc **Quên mật khẩu?** để yêu cầu mã khôi phục. Cần backend OTP tương thích trước khi mở các chức năng này; xem [hợp đồng API và điều kiện tích hợp](docs/AUTHENTICATION.md).
 
 ```sh
 npm test
@@ -22,7 +22,7 @@ npm run build
 
 ## Phạm vi
 
-- `src/features/auth/LoginPage.tsx`: form đăng nhập và đăng ký, kiểm tra mật khẩu xác nhận, gọi API, thông báo thành công và lỗi.
+- `src/features/auth/LoginPage.tsx`: đăng nhập, đăng ký xác nhận OTP, gửi lại mã, quên/đặt lại mật khẩu và xử lý lỗi API.
 - `src/features/auth/AuthProvider.tsx`: khôi phục và quản lý phiên đăng nhập.
 - `src/features/auth/LogoutPage.tsx`: kết thúc phiên để có thể đăng nhập tài khoản khác.
 - `src/features/dashboard/DashboardPage.tsx`: lời chào, bốn thẻ thống kê, dự án và hoạt động gần đây từ API.
