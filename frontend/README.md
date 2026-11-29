@@ -33,6 +33,7 @@ npm run build
 - `src/features/projects/exports/`: xuất tệp và phụ đề video.
 - `src/features/projects/bookmarks/`: dấu mốc và ghi chú cá nhân theo từng tệp âm thanh/video; tạo, sửa, xóa và tua đến thời điểm đã lưu.
 - `src/features/projects/ocr/`: xem, chỉnh sửa và lịch sử OCR theo từng tệp ảnh; lưu theo revision và bảo vệ bản nháp.
+
 - `src/features/notifications/`: danh sách thông báo, lọc chưa đọc, đánh dấu đã đọc từng mục hoặc tất cả.
 - `src/features/library/`, `src/features/files/`: thư viện kết quả, kho tệp và xem nhanh.
 - `src/shared/hooks/useResource.ts`: tải dữ liệu có hủy yêu cầu khi rời trang, báo lỗi và thử lại.
@@ -41,6 +42,8 @@ npm run build
 - `src/app/layouts/navigation.ts`: khai báo đường dẫn và nhãn điều hướng dùng chung cho sidebar, header và router.
 - `src/app/layouts/workspace.css`: CSS khung ứng dụng và menu responsive, trích riêng từ giao diện gốc.
 - `src/app/App.tsx`: router các trang xác thực, nội dung trong khung ứng dụng và trang không tìm thấy.
+
+OCR của ảnh được chọn mở được trong tab **Tệp nguồn** hoặc tab **OCR**. ID nguồn sai có liên kết chọn lại mặc định; không tự lấy văn bản từ ảnh khác. Trong lúc lưu, điều hướng và đổi nguồn bị khóa; xung đột revision giữ nguyên bản nháp. Xem [hướng dẫn OCR và hợp đồng API](docs/OCR.md).
 
 Mã giao diện được trích từ dự án cục bộ. CSS, component và kiểu dữ liệu gồm xác thực, khung ứng dụng và các phần Dashboard đã hoàn thành, giữ responsive và hỗ trợ giảm chuyển động.
 
