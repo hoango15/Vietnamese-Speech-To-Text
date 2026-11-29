@@ -33,6 +33,7 @@ npm run build
 - `src/features/projects/exports/`: xuất tệp và phụ đề video.
 - `src/features/projects/bookmarks/`: dấu mốc và ghi chú cá nhân theo từng tệp âm thanh/video; tạo, sửa, xóa và tua đến thời điểm đã lưu.
 - `src/features/projects/ocr/`: xem, chỉnh sửa và lịch sử OCR theo từng tệp ảnh; lưu theo revision và bảo vệ bản nháp.
+- `src/features/projects/minutes/`: versioned meeting minutes, metadata, topics, decisions, action items and source timestamps. See [meeting minutes and API requirements](docs/MINUTES.md).
 
 - `src/features/notifications/`: danh sách thông báo, lọc chưa đọc, đánh dấu đã đọc từng mục hoặc tất cả.
 - `src/features/library/`, `src/features/files/`: thư viện kết quả, kho tệp và xem nhanh.
@@ -67,7 +68,7 @@ Thẻ dự án dẫn tới `/projects/:projectId`. Chọn tệp nguồn để xe
 
 Dấu mốc dùng `GET /api/projects/{id}/bookmarks?media_file_id={media_id}`, `POST /api/projects/{id}/bookmarks`, `PATCH /api/projects/{id}/bookmarks/{bookmark_id}` và `DELETE /api/projects/{id}/bookmarks/{bookmark_id}`. POST gửi `{ media_file_id, timestamp_ms, note }`; PATCH gửi `{ timestamp_ms, note }`. Thời điểm tính bằng mili giây, nằm trong thời lượng tệp khi đã biết; ghi chú tối đa 2.000 ký tự. Backend phải kiểm tra quyền truy cập dự án và chỉ trả/sửa dấu mốc của tài khoản hiện tại. Lỗi lưu giữ nguyên form, lỗi xóa giữ nguyên dấu mốc và có xác nhận trước khi xóa.
 
-Tab **Lịch sử xử lý** giữ bộ lọc tên tệp/mã tác vụ, trạng thái và trang trong URL. Tác vụ thành công có nút **Xem kết quả tác vụ**; bản ghi, OCR, biên bản và tệp tải xuống lấy từ lần xử lý đó, không thay bằng nguồn đang được chọn. Đây là màn hình đọc kết quả. Chỉnh sửa transcript và OCR nằm trong các tab **Bản ghi** và **OCR**; trình biên tập biên bản chưa được công bố.
+Tab **Lịch sử xử lý** giữ bộ lọc tên tệp/mã tác vụ, trạng thái và trang trong URL. Tác vụ thành công có nút **Xem kết quả tác vụ**; bản ghi, OCR, biên bản và tệp tải xuống lấy từ lần xử lý đó, không thay bằng nguồn đang được chọn. Đây là màn hình đọc kết quả. Chỉnh sửa transcript, OCR và biên bản nằm trong các tab **Bản ghi**, **OCR** và **Biên bản**.
 
 Xử lý dùng `GET /api/system/capabilities`, `GET/POST /api/projects/{id}/jobs`, `GET /api/jobs/{id}`, `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/retry` và `GET /api/jobs/{id}/results`. Khi máy chủ yêu cầu thanh toán, giao diện hiển thị lỗi API; màn hình thanh toán được đưa lên riêng ở mục 17.
 
