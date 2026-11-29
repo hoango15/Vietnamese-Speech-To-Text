@@ -31,10 +31,11 @@ export default function ProjectPage() {
   const [sourceBusy, setSourceBusy] = useState(false);
   const [recordingDirty, setRecordingDirty] = useState(false);
   const [editorDirty, setEditorDirty] = useState(false);
+  const [editorBusy, setEditorBusy] = useState(false);
   const [resultVersion, setResultVersion] = useState(0);
   const reportDirty = useCallback((dirty: boolean) => setEditorDirty(dirty), []);
   const mediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
-  useUnsavedChanges(editorDirty, undefined, recordingDirty, sourceBusy);
+  useUnsavedChanges(editorDirty, undefined, recordingDirty, sourceBusy || editorBusy);
   const project = useResource<Project>("/projects/" + id);
   const media = useResource<List<Media>>(project.data && !project.data.deleted_at ? `/projects/${id}/media` : null);
   const processingComplete = useCallback(() => {
@@ -77,7 +78,7 @@ export default function ProjectPage() {
     <Link className="back-link" to="/projects"><ArrowLeft size={16} />Tất cả dự án</Link>
     <PageTitle title={p.project_title} subtitle={p.deleted_at ? "Dự án đã nằm trong thùng rác." : p.project_description || "Quản lý tệp nguồn của dự án."}>
       <Status code={p.project_status_code} />
-      {p.can_manage && !p.deleted_at && <button className="button secondary" disabled={sourceBusy || recordingDirty || editorDirty} onClick={() => setEdit(true)}><Settings2 size={17} />Cài đặt dự án</button>}
+      {p.can_manage && !p.deleted_at && <button className="button secondary" disabled={sourceBusy || recordingDirty || editorDirty || editorBusy} onClick={() => setEdit(true)}><Settings2 size={17} />Cài đặt dự án</button>}
     </PageTitle>
     {p.deleted_at ? <div className="card"><Empty title="Dự án đã bị xóa" description="Khôi phục trong thùng rác để tiếp tục làm việc." /></div> : <>
       <div className="project-meta">
@@ -86,19 +87,19 @@ export default function ProjectPage() {
         <span>Người quản lý: {p.owner_name}</span>
       </div>
       <nav className="project-tabs" aria-label="Màn hình dự án">
-        <button className="button secondary" aria-pressed={overview} disabled={sourceBusy || recordingDirty} onClick={() => changeTab("overview")}>Tổng quan dự án</button>
-        <button className="button secondary" aria-pressed={!history && !overview && !transcriptTab && !ocrTab} disabled={sourceBusy || recordingDirty} onClick={() => changeTab("content")}>Tệp nguồn</button>
-        <button className="button secondary" aria-pressed={transcriptTab} disabled={sourceBusy || recordingDirty} onClick={() => changeTab("transcript")}>Bản ghi</button>
-        <button className="button secondary" aria-pressed={ocrTab} disabled={sourceBusy || recordingDirty} onClick={() => changeTab("ocr")}>OCR</button>
-        <button className="button secondary" aria-pressed={history} disabled={sourceBusy || recordingDirty} onClick={() => changeTab("jobs")}>Lịch sử xử lý</button>
+        <button className="button secondary" aria-pressed={overview} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("overview")}>Tổng quan dự án</button>
+        <button className="button secondary" aria-pressed={!history && !overview && !transcriptTab && !ocrTab} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("content")}>Tệp nguồn</button>
+        <button className="button secondary" aria-pressed={transcriptTab} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("transcript")}>Bản ghi</button>
+        <button className="button secondary" aria-pressed={ocrTab} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("ocr")}>OCR</button>
+        <button className="button secondary" aria-pressed={history} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("jobs")}>Lịch sử xử lý</button>
       </nav>
       {overview ? <ProjectOverviewPanel key={p.project_id} project={p} media={media.data?.items ?? []} /> : history ? <JobsPanel key={p.project_id} project={p} /> : <div className="project-media-layout">
-        <MediaPanel key={p.project_id} project={p} media={media.data?.items ?? []} loading={media.loading} error={media.error} reload={media.reload} disabled={sourceBusy || recordingDirty || editorDirty} onProcessed={processingComplete} mediaRef={mediaRef} />
+        <MediaPanel key={p.project_id} project={p} media={media.data?.items ?? []} loading={media.loading} error={media.error} reload={media.reload} disabled={sourceBusy || recordingDirty || editorDirty || editorBusy} onProcessed={processingComplete} mediaRef={mediaRef} />
         {transcriptTab ? current && !current.mime_type.startsWith("image/") ? <TranscriptEditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={p} mediaId={current.media_file_id} seek={seek} reportDirty={reportDirty} /> : <div className="card"><Empty title="Chọn tệp âm thanh hoặc video để xem bản ghi" /></div>
-          : ocrTab ? current && isImage ? <OCREditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={editorProject} mediaId={current.media_file_id} reportDirty={reportDirty} /> : <div className="card"><Empty title="Chọn tệp ảnh để xem văn bản OCR" /></div>
+          : ocrTab ? current && isImage ? <OCREditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={editorProject} mediaId={current.media_file_id} reportDirty={reportDirty} reportBusy={setEditorBusy} /> : <div className="card"><Empty title="Chọn tệp ảnh để xem văn bản OCR" /></div>
           : <div className="stack">
-            {imageContent && current && <OCREditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={editorProject} mediaId={current.media_file_id} reportDirty={reportDirty} />}
-            {p.can_edit && <UploadPanel key={p.project_id + ":upload"} project={p} onComplete={media.reload} canChangeSource={() => !editorDirty} onUploading={setSourceBusy} onRecordingDirty={setRecordingDirty} />}
+            {imageContent && current && <OCREditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={editorProject} mediaId={current.media_file_id} reportDirty={reportDirty} reportBusy={setEditorBusy} />}
+            {p.can_edit && <UploadPanel key={p.project_id + ":upload"} project={p} onComplete={media.reload} canChangeSource={() => !editorDirty && !editorBusy} onUploading={setSourceBusy} onRecordingDirty={setRecordingDirty} />}
           </div>}
       </div>}
     </>}

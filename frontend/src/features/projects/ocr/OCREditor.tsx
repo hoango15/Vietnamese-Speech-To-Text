@@ -8,10 +8,11 @@ import { useResource } from "../../../shared/hooks/useResource";
 import { useAction } from "../../../shared/hooks/useAction";
 import "./ocr.css";
 
-export function OCREditor({ project, mediaId, reportDirty }: {
+export function OCREditor({ project, mediaId, reportDirty, reportBusy }: {
   project: Project;
   mediaId?: string;
   reportDirty: (dirty: boolean) => void;
+  reportBusy?: (busy: boolean) => void;
 }) {
   const query = mediaId ? "?media_file_id=" + encodeURIComponent(mediaId) : "";
   const resource = useResource<OCR>(`/projects/${project.project_id}/ocr${query}`, true);
@@ -28,6 +29,10 @@ export function OCREditor({ project, mediaId, reportDirty }: {
     reportDirty(dirty);
     return () => reportDirty(false);
   }, [dirty, reportDirty]);
+  useEffect(() => {
+    reportBusy?.(action.busy);
+    return () => reportBusy?.(false);
+  }, [action.busy, reportBusy]);
   return (
     <div className="card panel ocr-panel">
       <div className="section-heading">

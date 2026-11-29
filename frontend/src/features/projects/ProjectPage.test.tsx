@@ -515,3 +515,45 @@ it.each([false, true])("opens selected image OCR in content with edit permission
   expect(requests).toContain("/api/projects/p1/ocr?media_file_id=i2");
   expect(requests).toContain("/api/projects/p1/ocr/versions?media_file_id=i2");
 });
+
+it.each([true, false])("locks navigation during OCR save and releases it after success=%s", async succeeds => {
+  let finish!: (response: Response) => void;
+  await mount((url, options) => {
+    if (options.method === "PATCH") return new Promise<Response>(resolve => { finish = resolve; });
+    if (url.endsWith("/media")) return Response.json({ items: [image], total: 1 });
+    if (url.endsWith("/download")) return new Response(new Blob(["image"], { type: "image/png" }));
+    if (url.includes("/ocr?")) return Response.json(ocr);
+    return Response.json({ items: [], total: 0 });
+  }, {}, "/projects/p1?tab=ocr&media=i1");
+  const textarea = host.querySelector<HTMLTextAreaElement>(".ocr-text")!;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "Bản nháp đang lưu");
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const save = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Lưu")!;
+  const confirm = vi.fn(() => true); vi.stubGlobal("confirm", confirm);
+  await act(() => save.click());
+  try {
+    expect(projectTab("Tệp nguồn").disabled).toBe(true);
+    expect(projectTab("Lịch sử xử lý").disabled).toBe(true);
+    await act(() => host.querySelector<HTMLAnchorElement>(".back-link")!.click());
+    expect(window.location.pathname).toBe("/projects/p1");
+    expect(window.location.search).toContain("tab=ocr");
+    expect(confirm).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => finish(succeeds ? Response.json({ ...ocr, revision: 2, text: "Bản nháp đang lưu" })
+      : Response.json({ detail: "OCR đã thay đổi. Hãy tải lại trước khi lưu." }, { status: 409 })));
+  }
+  expect(host.querySelector<HTMLTextAreaElement>(".ocr-text")?.value).toBe("Bản nháp đang lưu");
+  expect(projectTab("Lịch sử xử lý").disabled).toBe(false);
+  if (!succeeds) {
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("OCR đã thay đổi");
+    confirm.mockReturnValue(false);
+    await act(() => projectTab("Lịch sử xử lý").click());
+    expect(window.location.search).toContain("tab=ocr");
+    expect(confirm).toHaveBeenCalledOnce();
+    confirm.mockReturnValue(true);
+  }
+  await act(() => projectTab("Lịch sử xử lý").click());
+  expect(window.location.search).toContain("tab=jobs");
+});
