@@ -361,10 +361,13 @@ it("does not offer timestamped bookmarks for image sources", async () => {
   await mount(url => {
     requests.push(url);
     if (url === "/api/projects/p1/media") return Response.json({ items: [{ ...media, mime_type: "image/png", media_kind_code: "ORIGINAL_IMAGE", file_name: "image.png" }], total: 1 });
+    if (url.includes("/ocr?")) return Response.json({ detail: "Chưa có OCR" }, { status: 404 });
     if (url.endsWith("/download")) return new Response(new Blob(["image"], { type: "image/png" }));
     return Response.json({ items: [], total: 0 });
   });
   expect(host.querySelector(".bookmarks-panel")).toBeNull();
+  expect(host.querySelector(".media-preview img")).not.toBeNull();
+  expect(host.textContent).toContain("Chưa có văn bản OCR");
   expect(requests.some(url => url.includes("/bookmarks"))).toBe(false);
 });
 
@@ -445,10 +448,13 @@ it("keeps an unsaved OCR draft after one cancelled navigation and allows confirm
 });
 
 it.each([
-  { dirty: false, initialMedia: "" },
-  { dirty: true, initialMedia: "" },
-  { dirty: true, initialMedia: "&media=i1" },
-])("refreshes clean OCR after processing and preserves drafts: %j", async ({ dirty, initialMedia }) => {
+  { dirty: false, initialMedia: "", tab: "ocr" },
+  { dirty: true, initialMedia: "", tab: "ocr" },
+  { dirty: true, initialMedia: "&media=i1", tab: "ocr" },
+  { dirty: false, initialMedia: "", tab: "content" },
+  { dirty: true, initialMedia: "", tab: "content" },
+  { dirty: true, initialMedia: "&media=i1", tab: "content" },
+])("refreshes clean OCR after processing and preserves drafts: %j", async ({ dirty, initialMedia, tab }) => {
   vi.useFakeTimers();
   let completed = false;
   let ocrReads = 0;
@@ -460,7 +466,7 @@ it.each([
     if (url.includes("/jobs?status=RUNNING") && !completed) return Response.json({ items: [job], total: 1 });
     if (url.includes("/ocr?")) { ocrReads++; return Response.json({ ...ocr, text: completed ? "OCR mới" : ocr.text }); }
     return Response.json({ items: [], total: 0 });
-  }, {}, "/projects/p1?tab=ocr" + initialMedia);
+  }, {}, `/projects/p1?tab=${tab}` + initialMedia);
   const textarea = host.querySelector<HTMLTextAreaElement>(".ocr-text");
   expect(textarea).not.toBeNull();
   if (dirty) await act(() => {
@@ -492,4 +498,20 @@ it.each(["missing-image", "derived-image"])("rejects explicit OCR source %s unti
   await act(() => recover!.click());
   expect(host.querySelector<HTMLTextAreaElement>(".ocr-text")?.value).toBe("Ảnh thứ nhất");
   expect(new URLSearchParams(window.location.search).get("media")).toBe("i1");
+});
+
+it.each([false, true])("opens selected image OCR in content with edit permission %s and retains upload access", async canEdit => {
+  const requests: string[] = [];
+  await mount(url => {
+    requests.push(url);
+    if (url.endsWith("/media")) return Response.json({ items: [image, { ...image, media_file_id: "i2", is_current: false }], total: 2 });
+    if (url.endsWith("/download")) return new Response(new Blob(["image"], { type: "image/png" }));
+    if (url.includes("/ocr?")) return Response.json({ ...ocr, text: "Nội dung ảnh được chọn" });
+    return Response.json({ items: [], total: 0 });
+  }, { can_edit: canEdit, can_manage: canEdit }, "/projects/p1?tab=content&media=i2&t=5000");
+  expect(host.querySelector<HTMLTextAreaElement>(".ocr-text")?.value).toBe("Nội dung ảnh được chọn");
+  expect(host.querySelector<HTMLTextAreaElement>(".ocr-text")?.readOnly).toBe(!canEdit);
+  expect(Boolean(host.querySelector('input[type="file"]'))).toBe(canEdit);
+  expect(requests).toContain("/api/projects/p1/ocr?media_file_id=i2");
+  expect(requests).toContain("/api/projects/p1/ocr/versions?media_file_id=i2");
 });

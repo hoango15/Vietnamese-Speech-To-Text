@@ -20,7 +20,6 @@ export default function ProjectPage() {
   const [params, setParams] = useSearchParams();
   const history = params.get("tab") === "jobs";
   const overview = params.get("tab") === "overview";
-  const transcriptTab = params.get("tab") === "transcript" || (params.get("tab") === "content" && params.has("t"));
   const ocrTab = params.get("tab") === "ocr";
   const [edit, setEdit] = useState(false);
   const changeTab = (tab: string) => setParams(current => {
@@ -46,14 +45,18 @@ export default function ProjectPage() {
   const requestedMedia = params.get("media");
   const current = requestedMedia ? sources.find(item => item.media_file_id === requestedMedia)
     : sources.find(item => item.is_current) ?? sources[0];
+  const isImage = Boolean(current?.mime_type.startsWith("image/"));
+  const transcriptTab = params.get("tab") === "transcript" || (params.get("tab") === "content" && params.has("t") && !isImage);
+  const imageContent = !overview && !history && !transcriptTab && !ocrTab && isImage;
+  const showOCR = ocrTab || imageContent;
   useEffect(() => {
     // Keep OCR attached to this source if processing changes the server's current file.
-    if (ocrTab && current && !requestedMedia) setParams(previous => {
+    if (showOCR && current && !requestedMedia) setParams(previous => {
       const next = new URLSearchParams(previous);
       next.set("media", current.media_file_id);
       return next;
     }, { replace: true });
-  }, [ocrTab, current?.media_file_id, requestedMedia, setParams]);
+  }, [showOCR, current?.media_file_id, requestedMedia, setParams]);
   const seek = (ms: number) => {
     if (mediaRef.current) { mediaRef.current.currentTime = ms / 1000; mediaRef.current.focus(); }
   };
@@ -69,6 +72,7 @@ export default function ProjectPage() {
       <Link className="button secondary" to={`/projects/${p.project_id}?${fallback}`}>Mở nguồn mặc định</Link>
     </div>;
   }
+  const editorProject = sourceBusy ? { ...p, can_edit: false } : p;
   return <>
     <Link className="back-link" to="/projects"><ArrowLeft size={16} />Tất cả dự án</Link>
     <PageTitle title={p.project_title} subtitle={p.deleted_at ? "Dự án đã nằm trong thùng rác." : p.project_description || "Quản lý tệp nguồn của dự án."}>
@@ -91,8 +95,11 @@ export default function ProjectPage() {
       {overview ? <ProjectOverviewPanel key={p.project_id} project={p} media={media.data?.items ?? []} /> : history ? <JobsPanel key={p.project_id} project={p} /> : <div className="project-media-layout">
         <MediaPanel key={p.project_id} project={p} media={media.data?.items ?? []} loading={media.loading} error={media.error} reload={media.reload} disabled={sourceBusy || recordingDirty || editorDirty} onProcessed={processingComplete} mediaRef={mediaRef} />
         {transcriptTab ? current && !current.mime_type.startsWith("image/") ? <TranscriptEditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={p} mediaId={current.media_file_id} seek={seek} reportDirty={reportDirty} /> : <div className="card"><Empty title="Chọn tệp âm thanh hoặc video để xem bản ghi" /></div>
-          : ocrTab ? current?.mime_type.startsWith("image/") ? <OCREditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={p} mediaId={current.media_file_id} reportDirty={reportDirty} /> : <div className="card"><Empty title="Chọn tệp ảnh để xem văn bản OCR" /></div>
-          : p.can_edit && <UploadPanel key={p.project_id + ":upload"} project={p} onComplete={media.reload} canChangeSource={() => !editorDirty} onUploading={setSourceBusy} onRecordingDirty={setRecordingDirty} />}
+          : ocrTab ? current && isImage ? <OCREditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={editorProject} mediaId={current.media_file_id} reportDirty={reportDirty} /> : <div className="card"><Empty title="Chọn tệp ảnh để xem văn bản OCR" /></div>
+          : <div className="stack">
+            {imageContent && current && <OCREditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={editorProject} mediaId={current.media_file_id} reportDirty={reportDirty} />}
+            {p.can_edit && <UploadPanel key={p.project_id + ":upload"} project={p} onComplete={media.reload} canChangeSource={() => !editorDirty} onUploading={setSourceBusy} onRecordingDirty={setRecordingDirty} />}
+          </div>}
       </div>}
     </>}
     {edit && p.can_manage && !p.deleted_at && <ProjectForm project={p} onClose={() => setEdit(false)} onSaved={project.reload} />}
