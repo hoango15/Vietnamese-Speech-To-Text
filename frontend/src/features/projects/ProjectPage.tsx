@@ -75,7 +75,7 @@ export default function ProjectPage() {
     if (mediaRef.current) { mediaRef.current.currentTime = ms / 1000; mediaRef.current.focus(); }
   };
   if (project.loading && !project.data) return <Loading />;
-  if (project.error) return <ErrorBox error={project.error} retry={project.reload} />;
+  if (project.error && !project.data) return <ErrorBox error={project.error} retry={project.reload} />;
   const p = project.data;
   if (!p) return null;
   if (!p.deleted_at && !history && !overview && media.data && requestedMedia && !current) {
@@ -86,9 +86,10 @@ export default function ProjectPage() {
       <Link className="button secondary" to={`/projects/${p.project_id}?${fallback}`}>Mở nguồn mặc định</Link>
     </div>;
   }
-  const editorProject = sourceBusy || media.loading ? { ...p, can_edit: false } : p;
+  const editorProject = sourceBusy || media.loading || media.error || project.error ? { ...p, can_edit: false } : p;
   return <>
     <Link className="back-link" to="/projects"><ArrowLeft size={16} />Tất cả dự án</Link>
+    {project.error && <ErrorBox error={project.error} retry={project.reload} />}
     <PageTitle title={p.project_title} subtitle={p.deleted_at ? "Dự án đã nằm trong thùng rác." : p.project_description || "Quản lý tệp nguồn của dự án."}>
       <Status code={p.project_status_code} />
       {p.can_manage && !p.deleted_at && <button className="button secondary" disabled={sourceBusy || recordingDirty || editorDirty || editorBusy} onClick={() => setEdit(true)}><Settings2 size={17} />Cài đặt dự án</button>}

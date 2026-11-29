@@ -24,8 +24,8 @@ async function mount(handler: Handler = () => undefined, path = "/projects/p1?ta
   window.history.replaceState(null, "", path);
   vi.stubGlobal("fetch", (url: string, options: RequestInit = {}) => Promise.resolve(
     url === "/api/auth/refresh" ? Response.json(session)
-      : url === "/api/projects/p1" ? Response.json(project)
-        : handler(url, options) ?? (url === "/api/projects/p1/media" ? Response.json({ items: [media, second], total: 2 })
+      : handler(url, options) ?? (url === "/api/projects/p1" ? Response.json(project)
+        : url === "/api/projects/p1/media" ? Response.json({ items: [media, second], total: 2 })
           : url.endsWith("/playback") ? Response.json({ url: url.replace(/\/playback$/, "/stream"), expires_in: 300 })
             : url === "/api/minutes/old" || url.includes("/minutes/latest") ? Response.json(minutes)
               : url === "/api/system/capabilities" ? Response.json({ asr: true, ocr: false, diarization: false, llm: false, asr_model: "base", max_upload_bytes: 100000 })
@@ -198,4 +198,34 @@ it.each(["save", "generate"])("preserves the editor when processing completes du
   expect(title()?.value).toBe(next.meeting_title);
   expect(button("Tệp nguồn").disabled).toBe(false);
   expect(confirm).not.toHaveBeenCalled();
+});
+
+it.each(["project", "media"])("preserves a dirty minutes draft through failed background %s refresh and retry", async resource => {
+  vi.useFakeTimers();
+  let completed = false, failed = true;
+  const message = resource === "project" ? "Không tải được dự án" : "Không tải được nguồn";
+  const job = { job_id: "j1", project_id: "p1", media_file_id: "m2", job_status_code: "RUNNING", progress_percent: 50, error_message: null, created_at: project.created_at, started_at: project.created_at };
+  await mount(url => {
+    const refreshPath = resource === "project" ? "/api/projects/p1" : "/api/projects/p1/media";
+    if (url === refreshPath && completed && failed) return Response.json({ detail: message }, { status: 503 });
+    if (url === "/api/jobs/j1") { completed = true; return Response.json({ ...job, job_status_code: "SUCCEEDED", progress_percent: 100, finished_at: "2026-11-12T00:01:00Z" }); }
+    if (url.includes("/jobs?status=RUNNING") && !completed) return Response.json({ items: [job], total: 1 });
+  });
+  await editTitle();
+  const originalInput = title();
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+  expect(completed).toBe(true);
+  expect(title()).toBe(originalInput);
+  expect(title()?.value).toBe("Bản nháp chưa lưu");
+  expect(host.textContent).toContain(message);
+  expect(host.querySelector<HTMLFieldSetElement>(".minutes-form fieldset")?.disabled).toBe(true);
+  expect(!button("Lưu biên bản") || button("Lưu biên bản").disabled).toBe(true);
+  failed = false;
+  await act(() => button("Thử lại").click());
+  expect(title()).toBe(originalInput);
+  expect(title()?.value).toBe("Bản nháp chưa lưu");
+  expect(host.textContent).not.toContain(message);
+  expect(host.querySelector<HTMLFieldSetElement>(".minutes-form fieldset")?.disabled).toBe(false);
+  expect(button("Lưu biên bản").disabled).toBe(false);
+  expect(new URLSearchParams(window.location.search).get("media")).toBe("m2");
 });
