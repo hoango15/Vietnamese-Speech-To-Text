@@ -148,3 +148,54 @@ it("keeps a dirty minutes draft and its source when processing completion refres
   expect(host.querySelector<HTMLSelectElement>('[aria-label="Chọn tệp xem trước"]')?.value).toBe("m2");
   expect(reads).toBe(1);
 });
+
+it("clears the selected minutes version when switching sources and opens that source's latest minutes", async () => {
+  const requests: string[] = [];
+  const firstMinutes = { ...minutes, minutes_id: "first-latest", media_file_id: "m1", meeting_title: "Biên bản nguồn thứ nhất" };
+  await mount(url => {
+    requests.push(url);
+    if (url === "/api/projects/p1/minutes/latest?media_file_id=m1") return Response.json(firstMinutes);
+  });
+  expect(title()?.value).toBe(minutes.meeting_title);
+  const select = host.querySelector<HTMLSelectElement>('[aria-label="Chọn tệp xem trước"]')!;
+  await act(() => { select.value = "m1"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(new URLSearchParams(window.location.search).get("media")).toBe("m1");
+  expect(new URLSearchParams(window.location.search).get("minutes")).toBeNull();
+  expect(requests).toContain("/api/projects/p1/minutes/latest?media_file_id=m1");
+  expect(title()?.value).toBe(firstMinutes.meeting_title);
+  expect(host.textContent).not.toContain("Biên bản không thuộc dự án hoặc tệp nguồn đã chọn.");
+});
+
+it.each(["save", "generate"])("preserves the editor when processing completes during pending minutes %s", async operation => {
+  vi.useFakeTimers();
+  let completed = false, reads = 0;
+  let finish!: (response: Response) => void;
+  const next = { ...minutes, minutes_id: "new", version_no: 2, meeting_title: "Biên bản đã hoàn thành" };
+  const job = { job_id: "j1", project_id: "p1", media_file_id: "m2", job_status_code: "RUNNING", progress_percent: 50, error_message: null, created_at: project.created_at, started_at: project.created_at };
+  await mount((url, options) => {
+    if (url.includes("/minutes") && (options.method === "PATCH" || options.method === "POST")) return new Promise<Response>(resolve => { finish = resolve; });
+    if (url === "/api/minutes/old") { reads++; return Response.json(minutes); }
+    if (url === "/api/minutes/new") return Response.json(next);
+    if (url.endsWith("/media")) return Response.json({ items: [{ ...media, is_current: completed }, { ...second, is_current: !completed }], total: 2 });
+    if (url === "/api/jobs/j1") { completed = true; return Response.json({ ...job, job_status_code: "SUCCEEDED", progress_percent: 100, finished_at: "2026-11-12T00:01:00Z" }); }
+    if (url.includes("/jobs?status=RUNNING") && !completed) return Response.json({ items: [job], total: 1 });
+  });
+  if (operation === "save") await editTitle();
+  const originalInput = title();
+  const confirm = vi.fn(() => true); vi.stubGlobal("confirm", confirm);
+  await act(() => button(operation === "save" ? "Lưu biên bản" : "Tạo lại").click());
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(completed).toBe(true);
+    expect(title()).toBe(originalInput);
+    expect(reads).toBe(1);
+    expect(button("Tệp nguồn").disabled).toBe(true);
+    expect(new URLSearchParams(window.location.search).get("minutes")).toBe("old");
+  } finally {
+    if (finish) await act(async () => finish(Response.json(next)));
+  }
+  expect(new URLSearchParams(window.location.search).get("minutes")).toBe("new");
+  expect(title()?.value).toBe(next.meeting_title);
+  expect(button("Tệp nguồn").disabled).toBe(false);
+  expect(confirm).not.toHaveBeenCalled();
+});

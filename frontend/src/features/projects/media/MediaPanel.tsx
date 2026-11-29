@@ -84,7 +84,7 @@ export function MediaPanel({ project, media, loading, error, reload, disabled = 
     </div> : <>
       <select className="media-select" aria-label="Chọn tệp xem trước" disabled={disabled || action.busy} value={current.media_file_id} onChange={event => {
         const id = event.target.value;
-        setParams(previous => { const next = new URLSearchParams(previous); next.set("media", id); return next; });
+        setParams(previous => { const next = new URLSearchParams(previous); next.set("media", id); next.delete("minutes"); return next; });
       }}>
         {sources.map(item => <option value={item.media_file_id} key={item.media_file_id}>{item.file_name}</option>)}
       </select>
@@ -169,6 +169,7 @@ export function MediaPanel({ project, media, loading, error, reload, disabled = 
               setParams(previous => {
                 const next = new URLSearchParams(previous);
                 if (next.get("media") === current.media_file_id) next.delete("media");
+                next.delete("minutes");
                 return next;
               });
               reload();
