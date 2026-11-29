@@ -79,6 +79,10 @@ Trong lúc gửi đăng nhập hoặc đăng ký, các trường và nút chuy�
 
 GitHub Actions chạy `npm ci`, `npm test` và `npm run build` khi mã frontend thay đổi trên nhánh `front-end` hoặc trong pull request.
 
+## Docker
+
+Build from the repository root with `docker build -t thanh-am-frontend ./frontend`. The image uses Node 24 to build and Nginx to serve the app, with same-origin API routing to `api:8000`. See [Docker deployment and container checks](docs/DOCKER.md) for network, cache, security and backend requirements.
+
 ## Kết nối API
 
 Đây là frontend. Đăng nhập và tạo tài khoản thật cần máy chủ xác thực tương thích đang chạy. Vite chuyển tiếp `/api` tới `http://localhost:8000` theo `vite.config.ts`.
