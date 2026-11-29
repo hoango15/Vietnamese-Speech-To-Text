@@ -34,6 +34,7 @@ npm run build
 - `src/features/projects/bookmarks/`: dấu mốc và ghi chú cá nhân theo từng tệp âm thanh/video; tạo, sửa, xóa và tua đến thời điểm đã lưu.
 - `src/features/projects/ocr/`: xem, chỉnh sửa và lịch sử OCR theo từng tệp ảnh; lưu theo revision và bảo vệ bản nháp.
 - `src/features/projects/minutes/`: versioned meeting minutes, metadata, topics, decisions, action items and source timestamps. See [meeting minutes and API requirements](docs/MINUTES.md).
+- `src/features/assistant/`: project-aware chat dock, conversation history, guides, source citations and confirmed actions. See [assistant API and deployment requirements](docs/ASSISTANT.md).
 
 - `src/features/notifications/`: danh sách thông báo, lọc chưa đọc, đánh dấu đã đọc từng mục hoặc tất cả.
 - `src/features/library/`, `src/features/files/`: thư viện kết quả, kho tệp và xem nhanh.
