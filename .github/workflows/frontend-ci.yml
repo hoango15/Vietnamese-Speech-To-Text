@@ -31,3 +31,15 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Verify Docker build context
+        run: |
+          printf 'test-only-env-sentinel\n' > .env.container-smoke
+          mkdir -p node_modules/.container-host-sentinel .codegraph
+          printf 'test-only-cache-sentinel\n' > .codegraph/container-smoke
+          docker build --target build -t thanh-am-frontend:build .
+          docker run --rm --entrypoint sh thanh-am-frontend:build -c \
+            'test ! -e /app/.env.container-smoke && test ! -e /app/.codegraph/container-smoke && test ! -e /app/node_modules/.container-host-sentinel'
+      - name: Build frontend Docker image
+        run: docker build -t thanh-am-frontend:ci .
+      - name: Check container routing and headers
+        run: bash scripts/test-container.sh thanh-am-frontend:ci
