@@ -13,6 +13,7 @@ import { ProjectForm } from "./components/ProjectForm";
 import { ProjectOverviewPanel } from "./overview/ProjectOverviewPanel";
 import { TranscriptEditor } from "./transcript/TranscriptEditor";
 import { OCREditor } from "./ocr/OCREditor";
+import { MinutesEditor } from "./minutes/MinutesEditor";
 import "./media/media.css";
 
 export default function ProjectPage() {
@@ -21,6 +22,9 @@ export default function ProjectPage() {
   const history = params.get("tab") === "jobs";
   const overview = params.get("tab") === "overview";
   const ocrTab = params.get("tab") === "ocr";
+  const minutesTab = params.get("tab") === "minutes";
+  const [pendingMinutes, setPendingMinutes] = useState<string | null>(null);
+  const selectMinutes = useCallback((id: string) => setPendingMinutes(id), []);
   const [edit, setEdit] = useState(false);
   const changeTab = (tab: string) => setParams(current => {
     const next = new URLSearchParams(current);
@@ -36,28 +40,37 @@ export default function ProjectPage() {
   const reportDirty = useCallback((dirty: boolean) => setEditorDirty(dirty), []);
   const mediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
   useUnsavedChanges(editorDirty, undefined, recordingDirty, sourceBusy || editorBusy);
+  useEffect(() => {
+    if (!pendingMinutes || editorBusy || editorDirty || sourceBusy) return;
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.set("minutes", pendingMinutes);
+      return next;
+    });
+    setPendingMinutes(null);
+  }, [pendingMinutes, editorBusy, editorDirty, sourceBusy, setParams]);
   const project = useResource<Project>("/projects/" + id);
   const media = useResource<List<Media>>(project.data && !project.data.deleted_at ? `/projects/${id}/media` : null);
   const processingComplete = useCallback(() => {
     project.reload(); media.reload();
-    if (!editorDirty) setResultVersion(version => version + 1);
-  }, [project.reload, media.reload, editorDirty]);
+    if (!editorDirty && !editorBusy) setResultVersion(version => version + 1);
+  }, [project.reload, media.reload, editorDirty, editorBusy]);
   const sources = media.data?.items.filter(item => item.media_kind_code.startsWith("ORIGINAL_")) ?? [];
   const requestedMedia = params.get("media");
   const current = requestedMedia ? sources.find(item => item.media_file_id === requestedMedia)
     : sources.find(item => item.is_current) ?? sources[0];
   const isImage = Boolean(current?.mime_type.startsWith("image/"));
   const transcriptTab = params.get("tab") === "transcript" || (params.get("tab") === "content" && params.has("t") && !isImage);
-  const imageContent = !overview && !history && !transcriptTab && !ocrTab && isImage;
+  const imageContent = !overview && !history && !transcriptTab && !ocrTab && !minutesTab && isImage;
   const showOCR = ocrTab || imageContent;
   useEffect(() => {
-    // Keep OCR attached to this source if processing changes the server's current file.
-    if (showOCR && current && !requestedMedia && !media.loading && !media.error) setParams(previous => {
+    // Keep source-bound editors attached if processing changes the server's current file.
+    if ((showOCR || minutesTab) && current && !requestedMedia && !media.loading && !media.error) setParams(previous => {
       const next = new URLSearchParams(previous);
       next.set("media", current.media_file_id);
       return next;
     }, { replace: true });
-  }, [showOCR, current?.media_file_id, requestedMedia, media.loading, media.error, setParams]);
+  }, [showOCR, minutesTab, current?.media_file_id, requestedMedia, media.loading, media.error, setParams]);
   const seek = (ms: number) => {
     if (mediaRef.current) { mediaRef.current.currentTime = ms / 1000; mediaRef.current.focus(); }
   };
@@ -88,14 +101,16 @@ export default function ProjectPage() {
       </div>
       <nav className="project-tabs" aria-label="Màn hình dự án">
         <button className="button secondary" aria-pressed={overview} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("overview")}>Tổng quan dự án</button>
-        <button className="button secondary" aria-pressed={!history && !overview && !transcriptTab && !ocrTab} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("content")}>Tệp nguồn</button>
+        <button className="button secondary" aria-pressed={!history && !overview && !transcriptTab && !ocrTab && !minutesTab} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("content")}>Tệp nguồn</button>
         <button className="button secondary" aria-pressed={transcriptTab} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("transcript")}>Bản ghi</button>
         <button className="button secondary" aria-pressed={ocrTab} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("ocr")}>OCR</button>
+        <button className="button secondary" aria-pressed={minutesTab} disabled={sourceBusy || recordingDirty || editorBusy || !current || isImage} onClick={() => changeTab("minutes")}>Biên bản</button>
         <button className="button secondary" aria-pressed={history} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("jobs")}>Lịch sử xử lý</button>
       </nav>
       {overview ? <ProjectOverviewPanel key={p.project_id} project={p} media={media.data?.items ?? []} /> : history ? <JobsPanel key={p.project_id} project={p} /> : <div className="project-media-layout">
         <MediaPanel key={p.project_id} project={p} media={media.data?.items ?? []} loading={media.loading} error={media.error} reload={media.reload} disabled={sourceBusy || recordingDirty || editorDirty || editorBusy} onProcessed={processingComplete} mediaRef={mediaRef} />
         {transcriptTab ? current && !current.mime_type.startsWith("image/") ? <TranscriptEditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={p} mediaId={current.media_file_id} seek={seek} reportDirty={reportDirty} /> : <div className="card"><Empty title="Chọn tệp âm thanh hoặc video để xem bản ghi" /></div>
+          : minutesTab ? current && !isImage ? <MinutesEditor key={`${p.project_id}:${current.media_file_id}:${params.get("minutes") ?? "latest"}:${resultVersion}`} project={editorProject} mediaId={current.media_file_id} minutesId={params.get("minutes") ?? undefined} onSelect={selectMinutes} seek={seek} reportDirty={reportDirty} reportBusy={setEditorBusy} /> : <div className="card"><Empty title="Chọn tệp âm thanh hoặc video để xem biên bản" /></div>
           : ocrTab ? current && isImage ? <OCREditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={editorProject} mediaId={current.media_file_id} reportDirty={reportDirty} reportBusy={setEditorBusy} /> : <div className="card"><Empty title="Chọn tệp ảnh để xem văn bản OCR" /></div>
           : <div className="stack">
             {imageContent && current && <OCREditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={editorProject} mediaId={current.media_file_id} reportDirty={reportDirty} reportBusy={setEditorBusy} />}
