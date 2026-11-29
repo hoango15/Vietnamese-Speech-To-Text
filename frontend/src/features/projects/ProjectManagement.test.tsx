@@ -23,8 +23,11 @@ type Handler = (url: string, options: RequestInit) => Response | Promise<Respons
 async function mount(path = "/projects", handler: Handler = () => Response.json({ items: [project], total: 1 }), actor = session.user) {
   api.setSession(null);
   window.history.replaceState(null, "", path);
-  vi.stubGlobal("fetch", (url: string, options: RequestInit = {}) => url === "/api/auth/refresh"
-    ? Promise.resolve(Response.json({ ...session, user: actor })) : Promise.resolve(handler(url, options)));
+  vi.stubGlobal("fetch", (url: string, options: RequestInit = {}) => {
+    if (url === "/api/auth/refresh") return Promise.resolve(Response.json({ ...session, user: actor }));
+    if (url === "/api/assistant/capabilities") return Promise.resolve(Response.json({ enabled: false }));
+    return Promise.resolve(handler(url, options));
+  });
   host = document.createElement("div"); document.body.append(host);
   root = createRoot(host);
   await act(async () => root!.render(<App />));
@@ -63,7 +66,7 @@ it("opens the project list through its protected route and displays API results"
 it("enforces personal ownership despite conflicting URL filters and resets pagination on type changes", async () => {
   const queries: URLSearchParams[] = [];
   await mount("/my-projects?scope=TEAM&company_id=foreign&project_type=IMAGE&page=3&status=READY&q=abc&deleted=true", url => {
-    queries.push(new URL(url, "http://local").searchParams);
+    if (url.startsWith("/api/projects?")) queries.push(new URL(url, "http://local").searchParams);
     return Response.json({ items: [], total: 0 });
   });
   expect(Object.fromEntries(queries.at(-1)!)).toMatchObject({ scope: "PERSONAL", owned: "true", page: "3", project_type: "IMAGE", status: "READY", q: "abc", deleted: "true" });
@@ -76,7 +79,7 @@ it("enforces personal ownership despite conflicting URL filters and resets pagin
 it.each(["0", "-1", "abc", "1.5", "9007199254740992"])("normalizes invalid page %s before requesting projects", async page => {
   const queries: URLSearchParams[] = [];
   await mount(`/projects?page=${page}`, url => {
-    queries.push(new URL(url, "http://local").searchParams);
+    if (url.startsWith("/api/projects?")) queries.push(new URL(url, "http://local").searchParams);
     return Response.json({ items: [], total: 0 });
   });
   expect(queries.at(-1)?.get("page")).toBe("1");

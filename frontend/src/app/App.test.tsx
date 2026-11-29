@@ -62,6 +62,7 @@ beforeEach(() => {
     if (url === "/api/auth/refresh")
       return Response.json({ detail: "Phiên đã hết hạn." }, { status: 401 });
     if (url === "/api/dashboard") return Response.json(dashboard);
+    if (url === "/api/assistant/capabilities") return Response.json({ enabled: false });
     if (url === "/api/audit-logs?page=1&page_size=7")
       return Response.json({ items: [], total: 0, deletable_total: 0 });
     if (url === "/api/projects/recent-project") return Response.json(recentProject);
@@ -84,6 +85,10 @@ afterEach(async () => {
 async function renderApp() {
   root = createRoot(host);
   await act(async () => root!.render(<App />));
+}
+
+function pageRequestUrls() {
+  return fetchMock.mock.calls.map(([url]) => url).filter(url => url !== "/api/assistant/capabilities");
 }
 
 function mockDashboardResponse(response: Response | Promise<Response>) {
@@ -273,7 +278,7 @@ it("restores an existing session without displaying the login form", async () =>
   await renderApp();
   expect(host.textContent).toContain(session.user.email);
   expect(host.querySelector(".auth-form")).toBeNull();
-  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7"]);
+  expect(pageRequestUrls()).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7"]);
 });
 
 it.each([
@@ -299,7 +304,7 @@ it("logs out only after confirmation then allows another login", async () => {
   await renderApp();
   await act(async () => host.querySelector<HTMLAnchorElement>('a[href="/logout"]')!.click());
   expect(host.textContent).toContain("Xác nhận đăng xuất");
-  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(pageRequestUrls()).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7"]);
   fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
   await submit();
   expect(fetchMock.mock.calls.at(-1)?.[0]).toBe("/api/auth/logout");
@@ -316,7 +321,7 @@ it("renders the protected workspace shell and loads the Dashboard and activity A
   expect(host.querySelector("main#main-content")).not.toBeNull();
   expect(host.querySelector("footer")).not.toBeNull();
   expect(host.querySelector('a[href="#main-content"]')).not.toBeNull();
-  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7"]);
+  expect(pageRequestUrls()).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7"]);
 });
 
 it("returns to the requested protected URL after login", async () => {
@@ -358,7 +363,7 @@ it("renders the seven latest activities and labels system events", async () => {
   expect(entries[0].querySelector("time")?.textContent).toBe("11/11/2026");
   expect(entries[0].querySelector("time")?.getAttribute("datetime")).toBe("2026-11-11T12:00:00Z");
   expect(host.querySelector(".activity-card")?.textContent).not.toContain("Hoạt động cũ hơn");
-  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7"]);
+  expect(pageRequestUrls()).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7"]);
 });
 
 it("shows an empty activity message when the API returns no events", async () => {
@@ -379,7 +384,7 @@ it("navigates between workspace sections and marks only the active sidebar link"
   expect(host.querySelectorAll('nav a[aria-current="page"]')).toHaveLength(1);
   expect(host.querySelector("main h1")?.textContent).toBe("Kho tệp");
   expect(host.querySelector("main")?.textContent).toContain("sẽ được bổ sung");
-  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(pageRequestUrls()).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7"]);
 });
 
 it("routes header search and loads transcript matches for the trimmed query", async () => {
@@ -413,7 +418,7 @@ it("routes header search and loads transcript matches for the trimmed query", as
   expect(fetchMock.mock.calls.map(([url]) => url)).toContain(
     "/api/search/transcripts?q=ti%E1%BA%BFng%20Vi%E1%BB%87t%20%26%20ph%E1%BB%A5%20%C4%91%E1%BB%81&page=1&page_size=20",
   );
-  expect(fetchMock).toHaveBeenCalledTimes(4);
+  expect(fetchMock.mock.calls.filter(([url]) => url.startsWith("/api/search/transcripts?"))).toHaveLength(1);
   await choose('[aria-label="Lọc kết quả theo dự án"]', "project-2");
   expect(host.querySelector(".search-result-body > a strong")?.textContent).toBe("Dự án lọc");
   expect(fetchMock.mock.calls.map(([url]) => url)).toContain("/api/search/transcripts?q=ti%E1%BA%BFng%20Vi%E1%BB%87t%20%26%20ph%E1%BB%A5%20%C4%91%E1%BB%81&page=1&page_size=20&project_id=project-2");
@@ -674,7 +679,7 @@ it("rejects direct management navigation by a member", async () => {
   fetchMock.mockResolvedValueOnce(Response.json(session));
   await renderApp();
   expect(host.querySelector("main h1")?.textContent).toBe("Bạn không có quyền truy cập");
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(pageRequestUrls()).toEqual(["/api/auth/refresh"]);
 });
 
 it("lets the user cancel logout and return to the previous workspace section", async () => {
@@ -686,7 +691,7 @@ it("lets the user cancel logout and return to the previous workspace section", a
   await click("Hủy");
   expect(window.location.pathname + window.location.search).toBe("/files?kind=audio");
   expect(host.querySelector("main h1")?.textContent).toBe("Kho tệp");
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(pageRequestUrls()).toEqual(["/api/auth/refresh"]);
 });
 
 it("renders Dashboard statistics from the authenticated API response", async () => {
@@ -733,7 +738,7 @@ it("shows the Dashboard API error and reloads successfully on retry", async () =
   await click("Thử lại");
   expect(host.querySelector('main [role="alert"]')).toBeNull();
   expect(host.querySelector(".stat-value")?.textContent).toBe("12");
-  expect(fetchMock.mock.calls.map(([url]) => url))
+  expect(pageRequestUrls())
     .toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7", "/api/dashboard"]);
 });
 
