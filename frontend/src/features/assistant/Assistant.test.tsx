@@ -79,6 +79,56 @@ async function click(host: HTMLElement, name: string) {
 const capability = (url: string) => url === "/api/assistant/capabilities"
   ? Response.json({ enabled: true, local_verified: true, model_ready: true, message: "" }) : undefined;
 
+it.each([403, 404])("clears cached content when a history refresh denies access with %s", async status => {
+  let histories = 0;
+  let recovered = false;
+  let finish!: (response: Response) => void;
+  const { host } = await mount("/projects/prj-1", url => {
+    if (url.includes("scope=PROJECT")) return recovered ? Response.json({ items: [project], total: 1 }) : ++histories === 1
+      ? Response.json({ items: [{ ...project, title: "Private history title" }], total: 1 })
+      : new Promise<Response>(resolve => { finish = resolve; });
+    if (url === "/api/assistant/conversations/project-a") return Response.json({ ...project, items: [{ ...message, ...(recovered ? { content: "Fresh authorized reply" } : {}) }] });
+    if (url.endsWith("/project-a/messages")) return Response.json({ ...project, items: [message] });
+    return capability(url);
+  });
+  await click(host, "Trợ lý Thanh Âm");
+  expect(host.textContent).toContain("Private history title");
+  const input = host.querySelector("textarea")!;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Read another source");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(host, "Gửi");
+  expect(host.textContent).toContain(message.content);
+  await act(async () => finish(Response.json({ detail: "Access revoked" }, { status })));
+  expect(host.textContent).not.toContain(message.content);
+  expect(host.textContent).not.toContain("Nội dung họp");
+  expect(host.textContent).not.toContain("Private history title");
+  expect(button(host, "Xác nhận")).toBeUndefined();
+  expect(host.querySelector("textarea")?.disabled).toBe(true);
+  recovered = true;
+  await click(host, "Thử lại");
+  expect(host.textContent).toContain("Fresh authorized reply");
+  expect(host.querySelector("textarea")?.disabled).toBe(false);
+});
+
+it.each([403, 404])("clears cached content when older history denies access with %s", async status => {
+  const { host } = await mount("/projects/prj-1", url => {
+    if (url.includes("before_id=")) return Response.json({ detail: "Access revoked" }, { status });
+    if (url.includes("scope=PROJECT")) return Response.json({ items: [{ ...project, title: "Private history title" }], total: 51,
+      next_cursor: { created_at: now, conversation_id: project.conversation_id } });
+    if (url === "/api/assistant/conversations/project-a") return Response.json({ ...project, items: [message] });
+    return capability(url);
+  });
+  await click(host, "Trợ lý Thanh Âm");
+  expect(button(host, "Xác nhận")).toBeDefined();
+  await click(host, "Tải thêm hội thoại");
+  expect(host.textContent).not.toContain(message.content);
+  expect(host.textContent).not.toContain("Private history title");
+  expect(button(host, "Xác nhận")).toBeUndefined();
+  expect(host.querySelector("textarea")?.disabled).toBe(true);
+});
+
 it("keeps a successful first reply visible after the initial detail fetch fails", async () => {
   let complete: (response: Response) => void = () => {};
   const { host } = await mount("/", (url, method) => {

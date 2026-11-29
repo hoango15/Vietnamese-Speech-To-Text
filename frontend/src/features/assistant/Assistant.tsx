@@ -26,7 +26,7 @@ function useConversationHistory(path: string) {
   const first = useResource<HistoryPage>(path);
   const [more, setMore] = useState<HistoryPage | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [moreError, setMoreError] = useState(false);
+  const [moreError, setMoreError] = useState<unknown>(null);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
   const data = more ?? first.data;
@@ -36,7 +36,7 @@ function useConversationHistory(path: string) {
     pending.current = null;
     setMore(null);
     setLoadingMore(false);
-    setMoreError(false);
+    setMoreError(null);
   }
 
   async function loadMore() {
@@ -44,7 +44,7 @@ function useConversationHistory(path: string) {
     const controller = new AbortController();
     pending.current = controller;
     setLoadingMore(true);
-    setMoreError(false);
+    setMoreError(null);
     const query = new URLSearchParams({ before_created_at: data.next_cursor.created_at,
       before_id: data.next_cursor.conversation_id });
     try {
@@ -52,8 +52,8 @@ function useConversationHistory(path: string) {
       if (controller.signal.aborted) return;
       const seen = new Set(data.items.map(item => item.conversation_id));
       setMore({ ...page, items: [...data.items, ...page.items.filter(item => !seen.has(item.conversation_id))] });
-    } catch {
-      if (!controller.signal.aborted) setMoreError(true);
+    } catch (failure) {
+      if (!controller.signal.aborted) setMoreError(failure);
     } finally {
       if (pending.current === controller) {
         pending.current = null;
@@ -62,7 +62,8 @@ function useConversationHistory(path: string) {
     }
   }
 
-  return { ...first, data, loadingMore, moreError, loadMore,
+  return { ...first, data, loadingMore, moreError: Boolean(moreError), loadMore,
+    errorCause: isAssistantAccessError(moreError) ? moreError : first.errorCause,
     reload: () => { reset(); first.reload(); },
     setData: (value: HistoryPage) => { reset(); first.setData(value); } };
 }
@@ -73,8 +74,9 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
   const scope: Scope = projectId ? "PROJECT" : "SUPPORT";
   const scopeQuery = new URLSearchParams({ scope, ...(projectId ? { project_id: projectId } : {}) });
   const history = useConversationHistory(paths + "?order=created&" + scopeQuery.toString());
+  const historyAccessLost = isAssistantAccessError(history.errorCause);
   const matchesScope = (item: Conversation) => item.scope === scope && (item.project_id ?? undefined) === projectId;
-  const conversations = (history.data?.items ?? []).filter(matchesScope);
+  const conversations = historyAccessLost ? [] : (history.data?.items ?? []).filter(matchesScope);
   const [selected, setSelected] = useState<string>();
   const id = selected ?? conversations[0]?.conversation_id;
   const detail = useResource<ConversationDetail>(id ? conversationUrl(id) : null);
@@ -83,7 +85,7 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
   const latest = updated?.conversation_id === id ? updated : detail.data;
   const detailAccessLost = isAssistantAccessError(detail.errorCause);
   const detailError = updated?.conversation_id === id && !detailAccessLost ? "" : detail.error;
-  const conversation = !accessError && !detailError && latest && latest.conversation_id === id && matchesScope(latest) ? latest : null;
+  const conversation = !historyAccessLost && !accessError && !detailError && latest && latest.conversation_id === id && matchesScope(latest) ? latest : null;
   const [draft, setDraft] = useState("");
   const [retry, setRetry] = useState<Turn | null>(null);
   const [busy, setBusy] = useState<Work | null>(null);
@@ -95,9 +97,10 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
   const log = useRef<HTMLDivElement>(null);
 
   useEffect(() => () => request.current?.abort(), []);
+  const accessFailure = historyAccessLost ? history.errorCause : detail.errorCause;
   useEffect(() => {
-    if (isAssistantAccessError(detail.errorCause)) showAccessLost(detail.errorCause);
-  }, [detail.errorCause]);
+    if (isAssistantAccessError(accessFailure)) showAccessLost(accessFailure);
+  }, [accessFailure]);
   useEffect(() => {
     if (log.current) log.current.scrollTop = guidesOpen ? 0 : log.current.scrollHeight;
   }, [conversation?.items.length, id, busy, deletePrompt, error, accessError, detail.error, history.error, guidesOpen]);
@@ -145,6 +148,8 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
     setError("");
     setAccessError(assistantError(failure));
     setUpdated(null);
+    setDeletePrompt(false);
+    history.setData({ items: [], total: 0 });
     detail.setData(null);
   }
 
@@ -157,8 +162,8 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
     setUpdated(null);
     detail.setData(null);
     setAccessError("");
+    history.reload();
     if (id) detail.reload();
-    else history.reload();
   }
 
   async function create(requestId: string, signal: AbortSignal) {
@@ -250,7 +255,7 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
   }
 
   const loading = (history.loading && !history.data) || (detail.loading && !conversation);
-  const ready = !loading && (!id || Boolean(conversation)) && !accessError && !history.error;
+  const ready = !loading && (!id || Boolean(conversation)) && !accessError && !historyAccessLost && !history.error;
   return <>
     <div className="assistant-guide-toolbar">
       <button type="button" className="assistant-suggestion" aria-expanded={guidesOpen} aria-controls={guidesId}
@@ -306,7 +311,7 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
           <span className="assistant-typing" aria-hidden="true"><i /><i /><i /></span>Đang chờ phản hồi…
         </div>
       </>}
-      {history.error && <ErrorBox error="Không thể tải danh sách hội thoại." retry={history.reload} />}
+      {history.error && !historyAccessLost && !accessError && <ErrorBox error="Không thể tải danh sách hội thoại." retry={history.reload} />}
       {(accessError || detailError) && <ErrorBox
         error={accessError || "Không thể mở hội thoại. Quyền truy cập có thể đã thay đổi."} retry={reloadDetail} />}
       {error && <p className="assistant-error" role="alert">{error}</p>}
