@@ -39,8 +39,12 @@ export function MinutesEditor({
     [showHistory, setShowHistory] = useState(false),
     [pendingVersion, setPendingVersion] = useState<string | null>(null),
     action = useAction();
-  const wrongDocument = Boolean(resource.data && (resource.data.project_id !== project.project_id
-    || (mediaId && resource.data.media_file_id && resource.data.media_file_id !== mediaId)));
+  const belongsHere = (document: Minutes) => document.project_id === project.project_id
+    && (!mediaId || !document.media_file_id || document.media_file_id === mediaId);
+  const wrongDocument = Boolean(resource.data && !belongsHere(resource.data));
+  const versions = history.data?.items.filter(belongsHere) ?? [];
+  const generationBlocked = action.busy || resource.loading || Boolean(resource.error)
+    || capabilities.loading || Boolean(capabilities.error);
   useEffect(() => {
     setValue(wrongDocument ? null : resource.data);
     setDirty(false);
@@ -67,7 +71,7 @@ export function MinutesEditor({
   }
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!value) return;
+    if (!value || !project.can_edit || action.busy || resource.loading || resource.error || wrongDocument) return;
     await action.run(async () => {
       const result = await api.request<Minutes>(
         "/minutes/" + value.minutes_id,
@@ -113,6 +117,7 @@ export function MinutesEditor({
           },
         },
       );
+      if (!belongsHere(result)) throw new Error("Biên bản không thuộc dự án hoặc tệp nguồn đã chọn.");
       setValue(result);
       setDirty(false);
       if (onSelect) setPendingVersion(result.minutes_id);
@@ -145,8 +150,9 @@ export function MinutesEditor({
           {project.can_edit && (
             <button
               className="button secondary small"
-              disabled={action.busy}
+              disabled={generationBlocked}
               onClick={() => {
+                if (generationBlocked) return;
                 if (
                   dirty &&
                   !confirm("Bỏ chỉnh sửa chưa lưu và tạo biên bản mới?")
@@ -157,6 +163,7 @@ export function MinutesEditor({
                       `/projects/${project.project_id}/minutes/generate${mediaId ? "?media_file_id=" + encodeURIComponent(mediaId) : ""}`,
                       { method: "POST" },
                     );
+                  if (!belongsHere(generated)) throw new Error("Biên bản không thuộc dự án hoặc tệp nguồn đã chọn.");
                   setValue(generated);
                   setDirty(false);
                   if (onSelect) setPendingVersion(generated.minutes_id);
@@ -170,7 +177,8 @@ export function MinutesEditor({
           )}
         </div>
       </div>
-      {value?.media_file_id === null && <p className="muted small-text">{"Ngu\u1ed3n ch\u01b0a x\u00e1c \u0111\u1ecbnh"}</p>}
+      {value && !value.media_file_id && <p className="muted small-text">Nguồn chưa xác định</p>}
+      {capabilities.error && <ErrorBox error={capabilities.error} retry={capabilities.reload} />}
       {capabilities.data?.llm && (
         <p className="provider-note">
           Tổ chức đã bật LLM. Tạo biên bản có thể gửi nội dung bản ghi đến nhà
@@ -266,7 +274,7 @@ export function MinutesEditor({
               <div className="nested-card" key={i}>
                 <div className="nested-heading">
                   <strong>Chủ đề {i + 1}</strong>
-                  <SourceLink ms={value.media_file_id === null ? null : topic.source_start_ms} seek={seek} />
+                  <SourceLink ms={!value.media_file_id ? null : topic.source_start_ms} seek={seek} />
                   {project.can_edit && (
                     <button
                       type="button"
@@ -337,7 +345,7 @@ export function MinutesEditor({
             </div>
             {value.decisions.map((decision, i) => (
               <div className="inline-form" key={i}>
-                <SourceLink ms={value.media_file_id === null ? null : decision.source_start_ms} seek={seek} />
+                <SourceLink ms={!value.media_file_id ? null : decision.source_start_ms} seek={seek} />
                 <label className="grow">
                   Quyết định {i + 1}
                   <textarea
@@ -403,7 +411,7 @@ export function MinutesEditor({
               <div className="nested-card" key={i}>
                 <div className="nested-heading">
                   <strong>Công việc {i + 1}</strong>
-                  <SourceLink ms={value.media_file_id === null ? null : item.source_start_ms} seek={seek} />
+                  <SourceLink ms={!value.media_file_id ? null : item.source_start_ms} seek={seek} />
                   {project.can_edit && (
                     <button
                       type="button"
@@ -536,13 +544,13 @@ export function MinutesEditor({
             <ErrorBox error={history.error} retry={history.reload} />
           ) : history.loading ? (
             <Loading />
-          ) : history.data?.items.length ? (
+          ) : versions.length ? (
             <div className="version-list">
-              {history.data.items.map((item) => (
+              {versions.map((item) => (
                 <div key={item.minutes_id}>
                   <div>
                     <strong>{item.meeting_title}</strong>
-                    {item.media_file_id === null && <small>{"Ngu\u1ed3n ch\u01b0a x\u00e1c \u0111\u1ecbnh"}</small>}
+                    {!item.media_file_id && <small>Nguồn chưa xác định</small>}
                     <small>
                       Phiên bản {item.version_no} · {date(item.created_at)}
                     </small>
@@ -551,7 +559,6 @@ export function MinutesEditor({
                     className="button secondary small"
                     disabled={action.busy}
                     onClick={() => {
-                      if (onSelect) { onSelect(item.minutes_id); return; }
                       if (
                         !dirty ||
                         confirm("Bỏ chỉnh sửa chưa lưu để mở phiên bản này?")
@@ -559,6 +566,7 @@ export function MinutesEditor({
                         setValue(item);
                         setDirty(false);
                         setShowHistory(false);
+                        if (onSelect) setPendingVersion(item.minutes_id);
                       }
                     }}
                   >
