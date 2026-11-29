@@ -35,6 +35,13 @@ export function MediaPanel({ project, media, loading, error, reload, disabled = 
   const current = selected ? sources.find(item => item.media_file_id === selected)
     : sources.find(item => item.is_current) ?? sources[0];
   const url = source?.id === current?.media_file_id ? source?.url : "";
+  const timestamp = params.get("t");
+  useEffect(() => {
+    const ms = timestamp?.trim() ? Number(timestamp) : NaN;
+    if (playerRef.current && readyMedia === current?.media_file_id && !loading && !error && Number.isFinite(ms) && ms >= 0) {
+      playerRef.current.currentTime = ms / 1000;
+    }
+  }, [timestamp, readyMedia, current?.media_file_id, loading, error, playerRef]);
   useEffect(() => {
     if (loading || error) setReadyMedia(null);
   }, [loading, error]);
@@ -117,10 +124,8 @@ export function MediaPanel({ project, media, loading, error, reload, disabled = 
                     src={url}
                     preload="metadata"
                     aria-label="Video nguồn"
-                    onLoadedMetadata={event => {
+                    onLoadedMetadata={() => {
                       setReadyMedia(current.media_file_id);
-                      const at = Number(params.get("t"));
-                      if (params.has("t") && Number.isFinite(at) && at >= 0) event.currentTarget.currentTime = at / 1000;
                     }}
                     onEmptied={() => setReadyMedia(null)}
                     onError={() => setBlobError("Không phát được video. Hãy thử lại hoặc tải tệp xuống.")}
@@ -137,10 +142,8 @@ export function MediaPanel({ project, media, loading, error, reload, disabled = 
                       src={url}
                       preload="metadata"
                       aria-label="Âm thanh nguồn"
-                      onLoadedMetadata={event => {
+                      onLoadedMetadata={() => {
                         setReadyMedia(current.media_file_id);
-                        const at = Number(params.get("t"));
-                        if (params.has("t") && Number.isFinite(at) && at >= 0) event.currentTarget.currentTime = at / 1000;
                       }}
                       onEmptied={() => setReadyMedia(null)}
                       onError={() => setBlobError("Không phát được âm thanh. Hãy thử lại hoặc tải tệp xuống.")}
