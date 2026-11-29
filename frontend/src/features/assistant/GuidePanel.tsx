@@ -3,14 +3,15 @@ import { Link } from "react-router-dom";
 import { useResource } from "../../shared/hooks/useResource";
 import type { Guides } from "./types";
 
-const tabs = ["overview", "content", "minutes", "exports", "members", "jobs"];
+const tabs = ["overview", "content", "transcript", "ocr", "minutes", "jobs"];
 
 export function GuidePanel({ id, expanded, projectId, onNavigate }: {
   id: string; expanded: boolean; projectId?: string; onNavigate: () => void;
 }) {
   const { data, loading, error, reload } = useResource<Guides>("/assistant/guides");
   const [selected, setSelected] = useState<string>();
-  const items = (data?.items ?? []).filter(item => item.page === "projects" || item.page === "project");
+  const items = (data?.items ?? []).filter(item => item.page === "projects"
+    || (item.page === "project" && (!item.tab || tabs.includes(item.tab === "media" ? "content" : item.tab))));
   const guide = items.find(item => item.source_id === selected);
   const hasProject = Boolean(projectId && /^[a-z0-9_-]+$/i.test(projectId));
   const tab = guide?.tab === "media" ? "content" : guide?.tab;

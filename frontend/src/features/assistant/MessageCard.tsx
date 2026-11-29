@@ -5,7 +5,7 @@ import { time } from "../../shared/lib/format";
 import { fileKindNames, statusNames } from "../../shared/ui/components";
 import type { Action, Card, Citation } from "./types";
 
-const tabs = ["overview", "content", "minutes", "exports", "members", "jobs"];
+const tabs = ["overview", "content", "transcript", "ocr", "minutes", "jobs"];
 const projectTrash = "/projects?deleted=true";
 const projectTypes: Record<string, string> = { VIDEO: "Video", IMAGE: "Hình ảnh", LECTURE: "Bài giảng", AUDIO: "Âm thanh" };
 const projectScopes: Record<string, string> = { PERSONAL: "Cá nhân", TEAM: "Công ty" };
@@ -47,11 +47,14 @@ export function CitationList({ citations, projectId, onNavigate }: { citations: 
     <summary>Nguồn ({citations.length})</summary>
     <ol>{citations.map(citation => {
       const timed = typeof citation.start_ms === "number" && Number.isFinite(citation.start_ms) && citation.start_ms >= 0;
-      const params = new URLSearchParams({ tab: citation.kind === "minutes" && !timed ? "minutes" : "content" });
-      if (validId(citation.media_file_id)) params.set("media", citation.media_file_id);
-      if (timed) params.set("at", String(citation.start_ms));
-      if (citation.kind === "minutes" && !timed && validId(citation.minutes_id)) params.set("minutes", citation.minutes_id);
-      const href = citation.kind !== "help" && citation.project_id === projectId ? projectPath(projectId, params) : undefined;
+      const hasMedia = validId(citation.media_file_id);
+      const hasVersion = validId(citation.minutes_id);
+      const params = new URLSearchParams({ tab: citation.kind === "minutes" ? "minutes" : citation.kind === "ocr" ? "ocr" : "transcript" });
+      if (hasMedia) params.set("media", citation.media_file_id!);
+      if (timed && hasMedia && citation.kind !== "ocr") params.set("t", String(citation.start_ms));
+      if (citation.kind === "minutes" && hasVersion) params.set("minutes", citation.minutes_id!);
+      const knownSource = citation.kind === "minutes" ? hasVersion : hasMedia;
+      const href = citation.kind !== "help" && knownSource && citation.project_id === projectId ? projectPath(projectId, params) : undefined;
       return <li key={citation.source_id}>
         <strong>{citation.title}</strong>{timed && <> · {time(citation.start_ms!)}</>}
         {citation.version != null && <small> · Phiên bản {citation.version}</small>}
@@ -209,12 +212,11 @@ export function MessageCard({ card, onNavigate, onAccessLost }: {
         {card.package && <p>{card.package.name} · {number.format(card.package.amount_vnd)} ₫ · {number.format(card.package.points)} điểm</p>}
         {card.package?.remaining_points != null && <p>Còn {number.format(card.package.remaining_points)} điểm sau khi xử lý.</p>}
         <small className="muted">Kiểm tra lúc {checkedAt(card.checked_at)}</small>
-        {card.can_pay && card.billing_enabled && card.package && <p><Link to="/payments" onClick={onNavigate}>Mở trang thanh toán</Link></p>}
       </section>;
     case "navigation": {
       const tab = card.tab === "media" ? "content" : card.tab;
-      const href = card.page === "projects" ? "/projects" : card.page === "payments" ? "/payments"
-        : card.page === "project" ? projectPath(card.project_id, tab && tabs.includes(tab) ? new URLSearchParams({ tab }) : undefined) : undefined;
+      const href = card.page === "projects" ? "/projects"
+        : card.page === "project" && (!tab || tabs.includes(tab)) ? projectPath(card.project_id, tab ? new URLSearchParams({ tab }) : undefined) : undefined;
       return href ? <p><Link to={href} onClick={onNavigate}>{card.label}</Link></p> : null;
     }
     case "action":

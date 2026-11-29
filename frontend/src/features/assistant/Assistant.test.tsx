@@ -167,7 +167,7 @@ it("renders the verified citation and confirms the server proposal with its ID",
   expect(host.querySelector("dialog script")).toBeNull();
   expect(host.textContent).toContain(message.content);
   const links = [...host.querySelectorAll("dialog a")].map(link => link.getAttribute("href"));
-  expect(links).toContain("/projects/prj-1?tab=content&media=media-1&at=1250");
+  expect(links).toContain("/projects/prj-1?tab=transcript&media=media-1&t=1250");
   expect(links).toContain("/projects/prj-1?tab=minutes&media=media-1&minutes=minutes-1");
   expect(links.some(href => href?.includes("outside.test"))).toBe(false);
   expect(host.textContent).toContain("Họp năm");
