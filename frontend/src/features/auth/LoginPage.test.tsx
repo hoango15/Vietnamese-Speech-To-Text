@@ -91,6 +91,13 @@ async function register() {
   await submit();
 }
 
+async function forgot() {
+  await click("Quên mật khẩu?");
+  await fill('[name="email"]', user.email);
+  fetchMock.mockResolvedValueOnce(Response.json(challenge, { status: 202 }));
+  await submit();
+}
+
 it("requires registration OTP, preserves leading zeros and returns to login only after verification", async () => {
   await mount();
   await register();
@@ -129,9 +136,9 @@ it("keeps registration and password values when SMTP is unavailable", async () =
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("SMTP");
 });
 
-it.each(["register"])("keeps %s OTP editable after invalid verification", async (flow) => {
+it.each(["register", "forgot"])("keeps %s OTP editable after invalid verification", async (flow) => {
   await mount();
-  await register();
+  await (flow === "register" ? register() : forgot());
   await fill('[autocomplete="one-time-code"]', "000001");
   fetchMock.mockResolvedValueOnce(Response.json({ detail: "Mã không hợp lệ hoặc đã hết hạn." }, { status: 400 }));
   await submit();
@@ -140,10 +147,10 @@ it.each(["register"])("keeps %s OTP editable after invalid verification", async 
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("Mã không hợp lệ");
 });
 
-it.each(["register"])("enforces %s resend cooldown and uses the latest challenge", async (flow) => {
+it.each(["register", "forgot"])("enforces %s resend cooldown and uses the latest challenge", async (flow) => {
   vi.useFakeTimers();
   await mount();
-  await register();
+  await (flow === "register" ? register() : forgot());
   expect(button("Gửi lại").disabled).toBe(true);
   await act(() => vi.advanceTimersByTime(59_000));
   expect(button("Gửi lại").disabled).toBe(true);
@@ -164,9 +171,68 @@ it.each(["register"])("enforces %s resend cooldown and uses the latest challenge
   expect(request(2).body).toEqual({ challenge_id: "challenge-2", code: "012345" });
 });
 
-it.each(["register"])("locks %s OTP controls and suppresses duplicate requests", async (flow) => {
+it("opens new passwords only after server OTP proof, validates confirmation and resets without a session", async () => {
   await mount();
-  await register();
+  await forgot();
+  expect(request(0)).toEqual({ path: "/api/auth/forgot-password", method: "POST", body: { email: user.email } });
+  expect(host.textContent).toContain("Nếu email này có tài khoản đang hoạt động, bạn sẽ nhận được mã đặt lại mật khẩu.");
+  expect(host.querySelector('input[type="password"]')).toBeNull();
+  await fill('[autocomplete="one-time-code"]', "012345");
+  fetchMock.mockResolvedValueOnce(Response.json({ reset_token: "memory-only-proof", expires_in: 600 }));
+  await submit();
+  expect(request(1)).toEqual({ path: "/api/auth/forgot-password/verify", method: "POST",
+    body: { challenge_id: "challenge-1", code: "012345" } });
+  expect(host.querySelectorAll('input[type="password"]')).toHaveLength(2);
+  expect(host.querySelector('[autocomplete="one-time-code"]')).toBeNull();
+  await fill('input[type="password"]', "NewPassword123");
+  await fill('label:last-of-type input', "OtherPassword123");
+  await submit();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("chưa khớp");
+  await fill('label:last-of-type input', "NewPassword123");
+  fetchMock.mockResolvedValueOnce(Response.json({ detail: "Quyền đặt lại đã hết hạn." }, { status: 400 }));
+  await submit();
+  expect(host.querySelectorAll('input[type="password"]')).toHaveLength(2);
+  fetchMock.mockResolvedValueOnce(Response.json({ ok: true }));
+  await submit();
+  expect(request(3)).toEqual({ path: "/api/auth/reset-password", method: "POST", body: {
+    challenge_id: "challenge-1", reset_token: "memory-only-proof", new_password: "NewPassword123",
+  } });
+  expect(host.querySelector<HTMLInputElement>('[autocomplete="current-password"]')?.value).toBe("");
+  expect(host.querySelector(".success-box")?.textContent).toContain("Đặt lại mật khẩu thành công");
+  expect(host.textContent).not.toContain("Protected destination");
+  expect(localStorage.length).toBe(0);
+  expect(sessionStorage.length).toBe(0);
+});
+
+it("clears passwords and reset proof when switching flows", async () => {
+  await mount();
+  await forgot();
+  await fill('[autocomplete="one-time-code"]', "012345");
+  fetchMock.mockResolvedValueOnce(Response.json({ reset_token: "old-proof", expires_in: 600 }));
+  await submit();
+  await fill('input[type="password"]', "NewPassword123");
+  await click("Đăng nhập");
+  expect(host.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe("");
+  await forgot();
+  expect(host.querySelector('input[type="password"]')).toBeNull();
+  expect(host.querySelector<HTMLInputElement>('[autocomplete="one-time-code"]')?.value).toBe("");
+});
+
+it("keeps forgot-password email entry when SMTP request fails", async () => {
+  await mount();
+  await click("Quên mật khẩu?");
+  await fill('[name="email"]', user.email);
+  fetchMock.mockResolvedValueOnce(Response.json({ detail: "SMTP chưa được cấu hình." }, { status: 503 }));
+  await submit();
+  expect(host.querySelector<HTMLInputElement>('[name="email"]')?.value).toBe(user.email);
+  expect(host.querySelector('[autocomplete="one-time-code"]')).toBeNull();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("SMTP");
+});
+
+it.each(["register", "forgot"])("locks %s OTP controls and suppresses duplicate requests", async (flow) => {
+  await mount();
+  await (flow === "register" ? register() : forgot());
   await fill('[autocomplete="one-time-code"]', "012345");
   let finish!: (response: Response) => void;
   fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
@@ -194,6 +260,20 @@ it("continues accepting legacy short login passwords", async () => {
   expect(host.textContent).toBe("Protected destination");
 });
 
+it.each([
+  ["missing proof", {}],
+  ["empty proof", { reset_token: "", expires_in: 600 }],
+  ["expired proof", { reset_token: "old-proof", expires_in: 0 }],
+])("keeps OTP verification active after %s", async (_label, proof) => {
+  await mount();
+  await forgot();
+  await fill('[autocomplete="one-time-code"]', "012345");
+  fetchMock.mockResolvedValueOnce(Response.json(proof));
+  await submit();
+  expect(host.querySelector('[autocomplete="one-time-code"]')).not.toBeNull();
+  expect(host.querySelector('input[type="password"]')).toBeNull();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("đặt lại mật khẩu");
+});
 
 it.each([
   ["legacy immediate registration", user],
