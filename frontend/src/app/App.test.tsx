@@ -167,7 +167,7 @@ it("blocks mismatched registration passwords before contacting the API", async (
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/auth/refresh"]);
 });
 
-it("registers through the API then returns to login with cleared passwords", async () => {
+it("requires email verification before completing registration and returning to login", async () => {
   await renderApp();
   await click("Đăng ký");
   await fill('[name="full_name"]', session.user.full_name);
@@ -176,7 +176,10 @@ it("registers through the API then returns to login with cleared passwords", asy
   const passwords = host.querySelectorAll<HTMLInputElement>('input[type="password"]');
   await fill('label:last-of-type input', "TestPassword123");
   expect(passwords).toHaveLength(2);
-  fetchMock.mockResolvedValueOnce(Response.json({ user_id: session.user.user_id }, { status: 201 }));
+  fetchMock.mockResolvedValueOnce(Response.json({
+    challenge_id: "register-challenge", expires_in: 600, resend_after: 60,
+    message: "Yêu cầu mã đã được tiếp nhận.",
+  }, { status: 202 }));
   await submit();
   const [, options] = fetchMock.mock.calls.at(-1)! as unknown as [string, RequestInit];
   expect(fetchMock.mock.calls.at(-1)?.[0]).toBe("/api/auth/register");
@@ -187,6 +190,14 @@ it("registers through the API then returns to login with cleared passwords", asy
     email: session.user.email,
     password: "TestPassword123",
   });
+  expect(host.textContent).not.toContain("Đăng ký thành công.");
+  expect(host.querySelector('input[type="password"]')).toBeNull();
+  await fill('input[autocomplete="one-time-code"]', "012345");
+  fetchMock.mockResolvedValueOnce(Response.json({ user_id: session.user.user_id }, { status: 201 }));
+  await submit();
+  const [verifyUrl, verifyOptions] = fetchMock.mock.calls.at(-1)! as unknown as [string, RequestInit];
+  expect(verifyUrl).toBe("/api/auth/register/verify");
+  expect(JSON.parse(verifyOptions.body as string)).toEqual({ challenge_id: "register-challenge", code: "012345" });
   expect(host.textContent).toContain("Đăng ký thành công.");
   expect(host.querySelector("h2")?.textContent).toBe("Chào mừng trở lại");
   expect(host.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe("");
@@ -205,11 +216,12 @@ it("locks registration fields until the pending request completes", async () => 
   const fields = Array.from(host.querySelectorAll("input"));
   const fieldsLocked = fields.every((field) => field.disabled);
   const submitLocked = host.querySelector<HTMLButtonElement>(".auth-submit")!.disabled;
-  await act(async () => finish(Response.json({ user_id: session.user.user_id }, { status: 201 })));
+  await act(async () => finish(Response.json({ detail: "SMTP chưa được cấu hình." }, { status: 503 })));
   expect(fieldsLocked).toBe(true);
   expect(submitLocked).toBe(true);
   expect(host.querySelector<HTMLInputElement>('[name="email"]')?.value).toBe(session.user.email);
   expect(host.querySelector<HTMLInputElement>('[name="email"]')?.disabled).toBe(false);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("SMTP");
 });
 
 it.each([
