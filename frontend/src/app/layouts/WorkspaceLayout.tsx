@@ -1,8 +1,9 @@
 import { Suspense, useEffect, useRef, useState } from "react";
-import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, NavLink, Outlet, matchPath, useLocation, useNavigate } from "react-router-dom";
 import { AudioLines, Bell, ChevronRight, LogOut, Menu, Search, X } from "lucide-react";
 import { useAuth } from "../../features/auth/AuthProvider";
 import { Avatar, Loading } from "../../shared/ui/components";
+import { Assistant } from "../../features/assistant/Assistant";
 import { managementNavigation, workspaceNavigation, workspaceSections } from "./navigation";
 import "./workspace.css";
 
@@ -197,6 +198,7 @@ export function WorkspaceLayout() {
           <span>Nội dung được bảo vệ theo quyền truy cập</span>
         </footer>
       </div>
+      <Assistant key={user.user_id} projectId={matchPath("/projects/:id", location.pathname)?.params.id} />
     </div>
   );
 }
