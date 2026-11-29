@@ -279,6 +279,7 @@ it.each([
   ["legacy immediate registration", user],
   ["missing challenge id", { expires_in: 600, resend_after: 60, message: "Accepted" }],
   ["invalid cooldown", { ...challenge, resend_after: -1 }],
+  ["invalid message", { ...challenge, message: {} }],
 ])("rejects %s instead of claiming email verification", async (_label, value) => {
   await mount();
   await click("Đăng ký");
@@ -287,7 +288,7 @@ it.each([
   await fill('input[type="password"]', "TestPassword123");
   await fill('label:last-of-type input', "TestPassword123");
   fetchMock.mockResolvedValueOnce(Response.json(value));
-  await submit();
+  await expect(submit()).resolves.toBeUndefined();
   expect(host.querySelector('[autocomplete="one-time-code"]')).toBeNull();
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("OTP");
   expect(host.querySelector(".success-box")).toBeNull();

@@ -59,6 +59,7 @@ export function LoginPage() {
 
   function acceptChallenge(value: Challenge) {
     if (!value || typeof value.challenge_id !== "string" || !value.challenge_id.trim()
+      || typeof value.message !== "string"
       || !Number.isInteger(value.expires_in) || value.expires_in <= 0
       || !Number.isInteger(value.resend_after) || value.resend_after < 0) {
       throw new Error("Máy chủ chưa hỗ trợ phản hồi OTP hợp lệ. Vui lòng liên hệ quản trị viên.");
