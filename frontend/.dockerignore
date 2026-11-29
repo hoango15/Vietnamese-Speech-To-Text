@@ -1,0 +1,14 @@
+node_modules
+dist
+.npm-cache
+.runtime
+.codegraph
+.vite
+coverage
+.git
+.env
+.env.*
+**/.env
+**/.env.*
+*.tsbuildinfo
+*.log
