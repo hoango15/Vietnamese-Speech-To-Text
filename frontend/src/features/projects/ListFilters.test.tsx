@@ -57,6 +57,22 @@ async function mount(path: string, personal = true, actor = user, handler: Handl
   return { host, router, queries };
 }
 
+function button(host: HTMLElement, text: string) {
+  const found = [...host.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.trim() === text);
+  expect(found, `Button ${text}`).toBeDefined();
+  return found!;
+}
+
+async function change(host: HTMLElement, label: string, value: string) {
+  const input = host.querySelector<HTMLInputElement | HTMLSelectElement>(`[aria-label="${label}"]`);
+  expect(input).not.toBeNull();
+  await act(() => {
+    const prototype = input instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLSelectElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(input, value);
+    input!.dispatchEvent(new Event(input instanceof HTMLInputElement ? "input" : "change", { bubbles: true }));
+  });
+}
+
 it.each([
   { sort: "title", selected: "title", titles: ["An nhiên", "Bình minh", "Cuộc họp"] },
   { sort: "recent", selected: "recent", titles: ["Cuộc họp", "Bình minh", "An nhiên"] },
@@ -71,4 +87,53 @@ it.each([
   expect(host.querySelector<HTMLSelectElement>('[aria-label="Lọc trạng thái"]')?.value).toBe("READY");
   expect(host.querySelector<HTMLSelectElement>('[aria-label="Sắp xếp"]')?.value).toBe(selected);
   expect([...host.querySelectorAll("tbody .table-project strong")].map(node => node.textContent)).toEqual(titles);
+});
+
+it("resets pagination while preserving filters through status, search and trash changes", async () => {
+  const { host, router, queries } = await mount("/my-projects?project_type=IMAGE&page=3&status=READY&deleted=true&sort=title&q=ban");
+  await change(host, "Lọc trạng thái", "DRAFT");
+  expect(Object.fromEntries(queries.at(-1)!)).toEqual({
+    q: "ban", status: "DRAFT", deleted: "true", page: "1", page_size: "20",
+    scope: "PERSONAL", owned: "true", project_type: "IMAGE",
+  });
+  await change(host, "Tìm kiếm dự án", "họp & kế hoạch");
+  expect(queries.at(-1)?.get("q")).toBe("họp & kế hoạch");
+  await act(() => button(host, "Về dự án").click());
+  expect(Object.fromEntries(queries.at(-1)!)).toEqual({
+    q: "họp & kế hoạch", status: "DRAFT", deleted: "false", page: "1", page_size: "20",
+    scope: "PERSONAL", owned: "true", project_type: "IMAGE",
+  });
+  expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+    project_type: "IMAGE", page: "1", status: "DRAFT", deleted: "false", sort: "title", q: "họp & kế hoạch",
+  });
+});
+
+it("removes cleared search and status filters without losing the selected project type", async () => {
+  const { host, router, queries } = await mount("/my-projects?project_type=AUDIO&page=2&status=READY&sort=title&q=hop");
+  await change(host, "Tìm kiếm dự án", "");
+  expect(new URLSearchParams(router.state.location.search).has("q")).toBe(false);
+  expect(queries.at(-1)?.get("status")).toBe("READY");
+  await change(host, "Lọc trạng thái", "");
+  expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+    project_type: "AUDIO", page: "1", sort: "title",
+  });
+  expect(Object.fromEntries(queries.at(-1)!)).toEqual({
+    q: "", status: "", deleted: "false", page: "1", page_size: "20",
+    scope: "PERSONAL", owned: "true", project_type: "AUDIO",
+  });
+});
+
+it("keeps active filters when moving between pages", async () => {
+  const { host, router, queries } = await mount("/my-projects?project_type=AUDIO&page=2&status=READY&deleted=true&sort=title&q=hop");
+  await act(() => button(host, "Sau").click());
+  expect(Object.fromEntries(queries.at(-1)!)).toEqual({
+    q: "hop", status: "READY", deleted: "true", page: "3", page_size: "20",
+    scope: "PERSONAL", owned: "true", project_type: "AUDIO",
+  });
+  expect(new URLSearchParams(router.state.location.search).get("sort")).toBe("title");
+  await act(() => button(host, "Trước").click());
+  expect(queries.at(-1)?.get("page")).toBe("2");
+  expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+    project_type: "AUDIO", page: "2", status: "READY", deleted: "true", sort: "title", q: "hop",
+  });
 });
