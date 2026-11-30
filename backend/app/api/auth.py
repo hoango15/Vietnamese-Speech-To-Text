@@ -44,17 +44,18 @@ def set_refresh(response, token):
 
 
 @router.post('/auth/register', status_code=201)
-def register(body: RegisterBody):
+def register(body: RegisterBody, request: Request):
     from psycopg.errors import UniqueViolation
+    check_origin(request)
     try:
         with connection() as conn:
             user = one(conn, '''INSERT INTO app_user(organization_id,email,full_name,password_hash,user_role_code)
                 VALUES (%s,%s,%s,%s,'MEMBER') RETURNING *''',
                 (config.ORGANIZATION_ID, str(body.email).lower(), body.full_name, hash_password(body.password)))
             audit(conn, user['user_id'], 'REGISTER', 'user', user['user_id'])
-            return public_user(user)
     except UniqueViolation:
         raise HTTPException(409, 'Email đã được đăng ký') from None
+    return public_user(user)
 
 
 @router.post('/auth/login')
