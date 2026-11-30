@@ -7,7 +7,7 @@ import { ProjectsPage } from "./ProjectsPage";
 import { AuthContext } from "../auth/AuthProvider";
 import { NoticeProvider } from "../../shared/ui/NoticeProvider";
 import { api } from "../../shared/api/client";
-import type { Project, User } from "../../shared/types";
+import type { Company, Project, User } from "../../shared/types";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 const user: User = {
@@ -135,5 +135,62 @@ it("keeps active filters when moving between pages", async () => {
   expect(queries.at(-1)?.get("page")).toBe("2");
   expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
     project_type: "AUDIO", page: "2", status: "READY", deleted: "true", sort: "title", q: "hop",
+  });
+});
+
+it("preserves other filters when applying and clearing admin company and scope choices", async () => {
+  const company: Company = {
+    company_id: "sample-company", company_name: "Công ty mẫu", owner_user_id: "sample-owner",
+    owner_name: "Chủ công ty mẫu", owner_email: "owner@example.test",
+    member_count: 2, project_count: 3, created_at: user.created_at,
+  };
+  const { host, router, queries } = await mount(
+    "/projects?scope=TEAM&page=3&status=READY&deleted=true&sort=title&q=hop", false,
+    { ...user, user_role_code: "ADMIN" },
+    path => {
+      if (path.startsWith("/api/companies?")) return Response.json({ items: [company], total: 1 });
+      if (path.startsWith("/api/projects?")) return Response.json({ items: projects, total: 61 });
+      throw new Error(`Unexpected request: ${path}`);
+    },
+  );
+  await change(host, "Lọc công ty", "sample-company");
+  expect(Object.fromEntries(queries.at(-1)!)).toEqual({
+    q: "hop", status: "READY", deleted: "true", page: "1", page_size: "20",
+    scope: "TEAM", company_id: "sample-company",
+  });
+  await act(() => button(host, "Dự án cá nhân").click());
+  expect(queries.at(-1)?.get("scope")).toBe("PERSONAL");
+  expect(queries.at(-1)?.get("company_id")).toBe("sample-company");
+  await change(host, "Lọc công ty", "");
+  expect(new URLSearchParams(router.state.location.search).has("company_id")).toBe(false);
+  expect(queries.at(-1)?.has("company_id")).toBe(false);
+  await act(() => button(host, "Tất cả dự án").click());
+  expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+    page: "1", status: "READY", deleted: "true", sort: "title", q: "hop",
+  });
+  expect(Object.fromEntries(queries.at(-1)!)).toEqual({
+    q: "hop", status: "READY", deleted: "true", page: "1", page_size: "20",
+  });
+});
+
+it("does not load the admin company selector for a regular member", async () => {
+  const requests: string[] = [];
+  const { host } = await mount("/projects", false, user, path => {
+    requests.push(path);
+    return Response.json({ items: [], total: 0 });
+  });
+  expect(host.querySelector('[aria-label="Lọc công ty"]')).toBeNull();
+  expect(requests.some(path => path.startsWith("/api/companies?"))).toBe(false);
+});
+
+it("ignores company filters on the admin's personal project list", async () => {
+  const { host, queries } = await mount(
+    "/my-projects?scope=TEAM&company_id=foreign&status=READY", true,
+    { ...user, user_role_code: "ADMIN" },
+  );
+  expect(host.querySelector('[aria-label="Lọc công ty"]')).toBeNull();
+  expect(Object.fromEntries(queries.at(-1)!)).toEqual({
+    q: "", status: "READY", deleted: "false", page: "1", page_size: "20",
+    scope: "PERSONAL", owned: "true",
   });
 });
