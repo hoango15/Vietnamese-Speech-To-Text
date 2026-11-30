@@ -20,6 +20,8 @@ from .api.jobs import router as job_router
 from .api.listening import router as listening_router
 from .companies import router as company_router
 from .api.payments import router as payment_router
+from .api.assistant import router as assistant_router
+from .api.voice_profiles import router as voice_profile_router
 
 
 @asynccontextmanager
@@ -92,7 +94,7 @@ async def runtime_error(request,exc):
     return JSONResponse({'detail':str(exc)},status_code=503)
 
 
-for router in (auth_router,projects_router,admin_router,management_router,media_router,transcript_router,document_router,job_router,listening_router,company_router,payment_router):app.include_router(router,prefix='/api')
+for router in (auth_router,projects_router,admin_router,management_router,media_router,transcript_router,document_router,job_router,listening_router,company_router,payment_router,assistant_router,voice_profile_router):app.include_router(router,prefix='/api')
 
 
 @app.get('/api/health')

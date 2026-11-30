@@ -13,6 +13,15 @@ MAX_UPLOAD_BYTES = int(os.getenv('MAX_UPLOAD_BYTES', str(1024 * 1024 * 1024)))
 ACCESS_SECONDS = 900
 REFRESH_DAYS = 7
 
+ASSISTANT_ENABLED = os.getenv('ASSISTANT_ENABLED', 'false').lower() == 'true'
+ASSISTANT_PROVIDER = os.getenv('ASSISTANT_PROVIDER', 'ollama')
+OLLAMA_BASE_URL = os.getenv('OLLAMA_BASE_URL', 'http://127.0.0.1:11434')
+OLLAMA_MODEL = os.getenv('OLLAMA_MODEL', '')
+LLAMA_CPP_BASE_URL = os.getenv('LLAMA_CPP_BASE_URL', 'http://127.0.0.1:11435')
+LLAMA_CPP_MODEL = os.getenv('LLAMA_CPP_MODEL', 'thanh-am-local')
+ASSISTANT_CONTEXT_TOKENS = int(os.getenv('ASSISTANT_CONTEXT_TOKENS', '8192'))
+ASSISTANT_TIMEOUT_SECONDS = min(120, max(1, float(os.getenv('ASSISTANT_TIMEOUT_SECONDS', '120'))))
+
 VNPAY_ENABLED = os.getenv('VNPAY_ENABLED', 'false').lower() == 'true'
 VNPAY_TMN_CODE = os.getenv('VNPAY_TMN_CODE', '')
 VNPAY_HASH_SECRET = os.getenv('VNPAY_HASH_SECRET', '')
@@ -33,4 +42,3 @@ def storage_path(key: str, root: Path | None = None) -> Path:
     if not path.is_relative_to(base) or path == base:
         raise ValueError('Đường dẫn tệp không hợp lệ')
     return path
-
