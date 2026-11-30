@@ -1,6 +1,6 @@
 from uuid import UUID
 from fastapi import APIRouter,Depends,HTTPException
-from pydantic import Field,model_validator
+from pydantic import ConfigDict,Field,model_validator
 from psycopg.types.json import Jsonb
 from .auth import StrictBody
 from ..core.db import connection,one,all_rows,audit
@@ -12,16 +12,16 @@ router=APIRouter()
 
 
 class GrammarBody(StrictBody):
+    model_config=ConfigDict(str_strip_whitespace=False)
     text:str=Field(min_length=1,max_length=50000)
 
 
 @router.post('/projects/{project_id}/fix-grammar')
 def fix_grammar(project_id:UUID,body:GrammarBody,user=Depends(current_user)):
-    from ..services.colab import process_text
+    from ..services.processors import fix_spelling
     with connection() as conn:project(conn,user,project_id,write=True)
     if not body.text.strip():raise HTTPException(422,'Văn bản cần có nội dung')
-    text=process_text(body.text,'fix_grammar')
-    return {'text':text}
+    return {'text':fix_spelling(body.text)}
 
 
 def transcript_data(conn,transcript):
@@ -81,7 +81,14 @@ def save_transcript(conn,user,transcript_id,body):
     old=one(conn,'SELECT * FROM transcript WHERE transcript_id=%s FOR UPDATE',(transcript_id,))
     if old['revision']!=body.revision or not old['is_current']:
         raise HTTPException(409,'Transcript đã thay đổi. Hãy tải lại trước khi lưu để tránh ghi đè.')
-    speakers={str(s['speaker_id']) for s in transcript_data(conn,old)['speakers']}
+    old_data=transcript_data(conn,old)
+    speakers={str(s['speaker_id']) for s in old_data['speakers']}
+    old_by_id={s['segment_id']:s for s in old_data['segments']}
+    old_by_content={}
+    for s in old_data['segments']:
+        key=(s['start_ms'],s['end_ms'],s['segment_text'])
+        # An older client can omit IDs. Duplicate content is ambiguous in that case.
+        old_by_content[key]=None if key in old_by_content else s['segment_id']
     duration=one(conn,'SELECT duration_ms FROM media_file WHERE project_id=%s AND media_file_id=%s',(pid,old['media_file_id']))
     for segment in body.segments:
         if segment.speaker_id and str(segment.speaker_id) not in speakers:raise HTTPException(422,'Người nói không thuộc dự án')
@@ -92,8 +99,18 @@ def save_transcript(conn,user,transcript_id,body):
     row=one(conn,'''INSERT INTO transcript(project_id,job_id,media_file_id,version_no,transcript_source_code,revision,created_by_user_id)
         VALUES (%s,%s,%s,%s,'EDITED',%s,%s) RETURNING *''',(pid,old['job_id'],old['media_file_id'],version,old['revision']+1,user['user_id']))
     for i,s in enumerate(body.segments,1):
-        conn.execute('''INSERT INTO transcript_segment(transcript_id,segment_no,speaker_id,start_ms,end_ms,segment_text,is_edited)
-            VALUES (%s,%s,%s,%s,%s,%s,true)''',(row['transcript_id'],i,s.speaker_id,s.start_ms,s.end_ms,s.segment_text))
+        sid=one(conn,'''INSERT INTO transcript_segment(transcript_id,segment_no,speaker_id,start_ms,end_ms,segment_text,is_edited)
+            VALUES (%s,%s,%s,%s,%s,%s,true) RETURNING segment_id''',
+            (row['transcript_id'],i,s.speaker_id,s.start_ms,s.end_ms,s.segment_text))['segment_id']
+        key=(s.start_ms,s.end_ms,s.segment_text)
+        previous=old_by_id.get(s.segment_id)
+        source_segment_id=old_by_content.get(key) if s.segment_id is None else None
+        if previous and key==(previous['start_ms'],previous['end_ms'],previous['segment_text']):
+            source_segment_id=s.segment_id
+        if source_segment_id:
+            conn.execute('''INSERT INTO transcript_word(segment_id,word_no,word_text,start_ms,end_ms,confidence_score)
+                SELECT %s,word_no,word_text,start_ms,end_ms,confidence_score FROM transcript_word WHERE segment_id=%s''',
+                (sid,source_segment_id))
     audit(conn,user['user_id'],'EDIT_TRANSCRIPT','project',pid,{'version':version})
     return transcript_data(conn,row)
 
@@ -179,7 +196,12 @@ def edit_speaker(speaker_id:UUID,body:SpeakerBody,user=Depends(current_user)):
     with connection() as conn:
         row=resource(conn,user,'speaker','speaker_id',speaker_id,write=True)
         conn.execute('SELECT project_id FROM project WHERE project_id=%s FOR UPDATE',(row['project_id'],))
-        return one(conn,'UPDATE speaker SET display_name=%s,color_hex=%s WHERE speaker_id=%s RETURNING *',(body.display_name,body.color_hex,speaker_id))
+        return one(conn,'''UPDATE speaker SET display_name=%(name)s::text,color_hex=%(color)s,
+            voice_profile_id=CASE WHEN display_name<>%(name)s THEN NULL ELSE voice_profile_id END,
+            voice_similarity=CASE WHEN display_name<>%(name)s THEN NULL ELSE voice_similarity END,
+            name_source=CASE WHEN display_name<>%(name)s THEN 'manual' ELSE name_source END
+            WHERE speaker_id=%(id)s RETURNING *''',
+            {'name':body.display_name,'color':body.color_hex,'id':speaker_id})
 
 
 @router.delete('/speakers/{speaker_id}')
@@ -205,3 +227,45 @@ def merge_speaker(speaker_id:UUID,body:MergeSpeaker,user=Depends(current_user)):
         conn.execute('UPDATE action_item SET assignee_speaker_id=%s WHERE assignee_speaker_id=%s',(body.target_speaker_id,speaker_id))
         conn.execute('DELETE FROM speaker WHERE speaker_id=%s',(speaker_id,))
         return target
+
+
+@router.get('/projects/{project_id}/ocr')
+def ocr_current(project_id:UUID,media_file_id:UUID|None=None,user=Depends(current_user)):
+    with connection() as conn:
+        project(conn,user,project_id)
+        mid=source_id(conn,project_id,media_file_id)
+        row=one(conn,'SELECT *,document_text AS text FROM ocr_document WHERE project_id=%s AND media_file_id=%s AND is_current',(project_id,mid))
+        if not row:raise HTTPException(404,'Chưa có kết quả OCR cho nguồn hiện tại')
+        return row
+
+
+class OCRBody(StrictBody):
+    revision:int=Field(ge=1)
+    text:str=Field(max_length=2000000)
+
+
+@router.patch('/ocr/{ocr_id}')
+def edit_ocr(ocr_id:UUID,body:OCRBody,user=Depends(current_user)):
+    with connection() as conn:
+        row=resource(conn,user,'ocr_document','ocr_document_id',ocr_id,write=True)
+        conn.execute('SELECT project_id FROM project WHERE project_id=%s FOR UPDATE',(row['project_id'],))
+        row=one(conn,'SELECT * FROM ocr_document WHERE ocr_document_id=%s FOR UPDATE',(ocr_id,))
+        if row['revision']!=body.revision or not row['is_current']:raise HTTPException(409,'OCR đã thay đổi. Hãy tải lại trước khi lưu.')
+        conn.execute('''INSERT INTO ocr_version(ocr_document_id,revision,document_text,created_by_user_id) VALUES (%s,%s,%s,%s)''',
+                     (ocr_id,row['revision'],row['document_text'],user['user_id']))
+        out=one(conn,'UPDATE ocr_document SET document_text=%s,revision=revision+1 WHERE ocr_document_id=%s RETURNING *,document_text AS text',(body.text,ocr_id))
+        audit(conn,user['user_id'],'EDIT_OCR','project',row['project_id'])
+        return out
+
+
+@router.get('/projects/{project_id}/ocr/versions')
+def ocr_versions(project_id:UUID,media_file_id:UUID|None=None,user=Depends(current_user)):
+    with connection() as conn:
+        project(conn,user,project_id)
+        mid=source_id(conn,project_id,media_file_id)
+        rows=all_rows(conn,'''SELECT v.ocr_version_id,v.revision,v.document_text AS text,v.created_at,d.ocr_document_id
+            FROM ocr_version v JOIN ocr_document d ON d.ocr_document_id=v.ocr_document_id
+            WHERE d.project_id=%s AND d.media_file_id=%s
+            UNION ALL SELECT d.ocr_document_id AS ocr_version_id,d.revision,d.document_text AS text,d.created_at,d.ocr_document_id
+            FROM ocr_document d WHERE d.project_id=%s AND d.media_file_id=%s ORDER BY created_at DESC''',(project_id,mid,project_id,mid))
+        return {'items':rows,'total':len(rows)}

@@ -5,9 +5,10 @@ import os
 import shutil
 import subprocess
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID,uuid4
-from fastapi import APIRouter,Depends,HTTPException,Request,Header,Response
+from fastapi import APIRouter,Depends,HTTPException,Request,Header,Response,UploadFile
 from fastapi.responses import FileResponse
 from pydantic import Field
 from ..core import config
@@ -23,6 +24,47 @@ IMAGE={'.png','.jpg','.jpeg','.webp','.tif','.tiff','.bmp'}
 AUDIO={'.mp3','.wav','.m4a','.ogg','.flac','.weba'}
 VIDEO={'.mp4','.mov','.mkv','.webm','.avi'}
 CHUNK_BYTES=5*1024*1024
+
+
+@router.post('/projects/{project_id}/live-captions')
+def live_captions(project_id: UUID, audio: UploadFile, request: Request, user=Depends(current_user)):
+    import redis
+    from celery.exceptions import OperationalError
+    from ..worker import caption_preview
+
+    check_origin(request)
+    with connection() as conn:
+        row = project(conn, user, project_id, write=True)
+        if row['project_type'] not in ('AUDIO', 'LECTURE', None):
+            raise HTTPException(422, 'Chọn dự án Âm thanh hoặc Bài giảng.')
+        language = row['language_code']
+    sample = audio.file.read(256 * 1024 + 1)
+    if len(sample) > 256 * 1024:
+        raise HTTPException(413, 'Đoạn âm thanh xem trước vượt giới hạn.')
+    if not (sample.startswith((bytes.fromhex('1a45dfa3'), b'OggS')) or sample[4:8] == b'ftyp'):
+        raise HTTPException(415, 'Đoạn ghi cần có định dạng WebM, Ogg hoặc MP4.')
+    caption_id = uuid4()
+    result_key = f'caption:result:{caption_id}'
+    path = config.storage_path(f'live-captions/{caption_id}.audio')
+    try:
+        with redis.Redis.from_url(config.REDIS_URL, socket_connect_timeout=1, socket_timeout=60) as client:
+            with client.lock('caption:worker', timeout=60, blocking=False):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(sample)
+                caption_preview.apply_async(args=(str(caption_id), language), expires=12, ignore_result=True)
+                result = client.blpop(result_key, timeout=55)
+        if not result:
+            raise HTTPException(503, 'Worker đang bận. Bản thu vẫn tiếp tục.')
+        decoded = json.loads(result[1])
+        if decoded is None:
+            raise HTTPException(503, 'Whisper chưa đọc được đoạn âm thanh. Bản thu vẫn tiếp tục.')
+        return {'text': decoded}
+    except redis.exceptions.LockError:
+        raise HTTPException(429, 'Worker đang nhận dạng một đoạn khác. Bản thu vẫn tiếp tục.') from None
+    except (redis.RedisError, OperationalError):
+        raise HTTPException(503, 'Chưa kết nối được worker nhận dạng. Bản thu vẫn tiếp tục.') from None
+    finally:
+        path.unlink(missing_ok=True)
 
 
 class UploadBody(StrictBody):
@@ -41,7 +83,10 @@ def source_kind(name):
 
 
 def upload_public(row):
-    return {k:row[k] for k in ('upload_id','uploaded_size_bytes','expected_size_bytes','upload_status_code')}
+    result = {k:row[k] for k in ('upload_id','uploaded_size_bytes','expected_size_bytes','upload_status_code')}
+    if result['upload_status_code'] in ('INITIATED', 'UPLOADING') and row['expires_at'] <= datetime.now(timezone.utc):
+        result['upload_status_code'] = 'EXPIRED'
+    return result
 
 
 @router.post('/uploads/init',status_code=201)
