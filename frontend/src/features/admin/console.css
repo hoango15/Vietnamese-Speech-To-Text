@@ -48,3 +48,6 @@
 @media (max-width: 760px) { .console-banner { align-items: flex-start; flex-direction: column; padding: 20px; } .console-service-grid { grid-template-columns: 1fr; } .console-panel { padding: 18px; } .console-chart { gap: 10px; padding-inline: 0; } .console-capabilities dl div { grid-template-columns: 1fr; gap: 6px; } }
 @media (max-width: 760px) { .admin-app .app-main { width: 100%; margin-left: 0; } }
 @media (max-width: 480px) { .console-stats { grid-template-columns: 1fr; } }
+
+/* Giao diện bảng điều khiển quản trị, biểu đồ và trạng thái dịch vụ hệ thống */
+
