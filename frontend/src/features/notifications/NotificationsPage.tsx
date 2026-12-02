@@ -26,7 +26,7 @@ type NotificationPage = List<AppNotification> & {
   notification_types?: { code: string; label: string }[];
 };
 
-export function NotificationsPage() {
+export function NotificationsPage({ embedded = false }: { embedded?: boolean }) {
   const [params, setParams] = useSearchParams();
   const requestedPage = Number(params.get("page") ?? 1);
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
@@ -62,14 +62,15 @@ export function NotificationsPage() {
   if (typeCode && !notificationTypes.some(type => type.code === typeCode))
     notificationTypes.push({ code: typeCode, label: typeCode.toLocaleLowerCase().replaceAll("_", " ") });
 
-  return <>
-    <PageTitle title="Thông báo" subtitle="Theo dõi cập nhật về dự án và hoạt động trong workspace.">
-      <button className="button secondary" disabled={action.busy || !resource.data?.unread_count} onClick={() => action.run(async () => {
+  const markAllRead = <button className="button secondary" disabled={action.busy || !resource.data?.unread_count} onClick={() => action.run(async () => {
         await api.request("/notifications/read-all", { method: "POST" });
         window.dispatchEvent(new CustomEvent("notifications:unread-count", { detail: 0 }));
         resource.reload();
-      }, "Đã đánh dấu tất cả thông báo là đã đọc.")}><CheckCheck size={16} />Đánh dấu tất cả đã đọc</button>
-    </PageTitle>
+      }, "Đã đánh dấu tất cả thông báo là đã đọc.")}><CheckCheck size={16} />Đánh dấu tất cả đã đọc</button>;
+  return <>
+    {embedded
+      ? <div className="section-heading"><div><h2>Thông báo của bạn</h2><p className="muted">Cập nhật và kết quả xử lý trong workspace.</p></div>{markAllRead}</div>
+      : <PageTitle title="Thông báo" subtitle="Theo dõi cập nhật về dự án và hoạt động trong workspace.">{markAllRead}</PageTitle>}
     <section className="card panel notifications-page">
       <div className="toolbar notification-filters" aria-label="Lọc thông báo">
         <button className={`button ${!unreadOnly && !readOnly ? "" : "secondary"}`} aria-pressed={!unreadOnly && !readOnly} onClick={() => selectFilter("all")}>Tất cả</button>
