@@ -59,7 +59,7 @@ Tìm kiếm bản chép lời gọi `GET /api/search/transcripts?q=...&page=...&
 
 Hồ sơ gọi `GET /api/users/me` và `PATCH /api/users/me` với `{ full_name }`; phản hồi dùng kiểu `User`. Cài đặt mật khẩu gọi `PATCH /api/auth/password` với `{ current_password, new_password }`. Các endpoint này cần được hỗ trợ bởi backend để lưu dữ liệu thật; frontend hiển thị lỗi API nếu máy chủ chưa triển khai.
 
-Thanh toán hiện vẫn có màn hình chờ bổ sung. Ô tìm kiếm trên header chuyển tới trang tìm kiếm bản chép lời; từ điển và tìm kiếm gọi API riêng, còn hồ sơ và cài đặt tài khoản có trang riêng.
+Thanh toán hiện vẫn có màn hình chờ bổ sung. Ô tìm kiếm trên header chuyển tới trang tìm kiếm bản chép lời; từ điển và tìm kiếm gọi API riêng. Hồ sơ cá nhân nằm tại `/profile`. Trang `/settings` có các tab thông tin chung, thành viên, thông báo, trạng thái xử lý và bảo mật. Tab thông tin chung đọc/cập nhật `/api/organizations/current`; tab xử lý đọc `/api/system/capabilities`; tab bảo mật đổi mật khẩu qua `/api/auth/password`. Thông báo cũng có trang riêng tại `/notifications`.
 
 Thông báo gọi `GET /api/notifications?unread_only=...&read_only=...&type_code=...&page=...&page_size=20`, `PATCH /api/notifications/{notification_id}/read` và `POST /api/notifications/read-all`. Danh sách theo kiểu `{ items, total, unread_count, notification_types? }`; mỗi mục có `notification_id`, `notification_type_code`, `title`, `message`, `created_at`, `read_at` và tùy chọn `project_id`, `project_title`, `media_file_id`, `start_ms`. Liên kết thông báo mở đúng dự án, tệp và thời điểm khi API cung cấp. Header đọc `user.unread_notification_count` nếu có trong phiên đăng nhập và đồng bộ số đếm sau khi tải/đọc thông báo. Backend phải giới hạn dữ liệu theo tài khoản hiện tại.
 
