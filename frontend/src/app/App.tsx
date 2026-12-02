@@ -12,7 +12,7 @@ import { DashboardPage } from "../features/dashboard/DashboardPage";
 import { GlossaryPage } from "../features/glossary/GlossaryPage";
 import { SearchPage } from "../features/search/SearchPage";
 import { ProfilePage } from "../features/account/ProfilePage";
-import { SettingsPage } from "../features/account/SettingsPage";
+import { WorkspaceSettingsPage } from "../features/settings/WorkspaceSettingsPage";
 import { NotificationsPage } from "../features/notifications/NotificationsPage";
 import { LogoutPage } from "../features/auth/LogoutPage";
 import { Loading } from "../shared/ui/components";
@@ -58,7 +58,7 @@ export default function App() {
           { path: "glossaries", element: <GlossaryPage /> },
           { path: "search", element: <SearchPage /> },
           { path: "profile", element: <ProfilePage /> },
-          { path: "settings", element: <SettingsPage /> },
+          { path: "settings", element: <WorkspaceSettingsPage /> },
           { path: "notifications", element: <NotificationsPage /> },
           ...workspaceSections.filter((section) => !["/", "/my-projects", "/glossaries", "/search", "/profile", "/settings", "/notifications"].includes(section.path)).map((section) => ({
             path: section.path === "/projects" ? "projects/*" : section.path.slice(1),

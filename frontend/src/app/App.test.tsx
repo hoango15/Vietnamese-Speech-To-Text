@@ -62,6 +62,8 @@ beforeEach(() => {
     if (url === "/api/auth/refresh")
       return Response.json({ detail: "Phiên đã hết hạn." }, { status: 401 });
     if (url === "/api/dashboard") return Response.json(dashboard);
+    if (url === "/api/organizations/current") return Response.json({ organization_id: "test-org", organization_name: "Workspace thử nghiệm" });
+    if (url === "/api/system/capabilities") return Response.json({ asr: true, asr_provider: "local", asr_model: "test", ocr: true, diarization: false, text_provider: "local", llm: false, grammar: true, max_upload_bytes: 1048576 });
     if (url === "/api/assistant/capabilities") return Response.json({ enabled: false });
     if (url === "/api/audit-logs?page=1&page_size=7")
       return Response.json({ items: [], total: 0, deletable_total: 0 });
@@ -571,6 +573,7 @@ it("reveals and hides each password field independently in account settings", as
   fetchMock.mockResolvedValueOnce(Response.json(session));
   await renderApp();
   await act(async () => host.querySelector<HTMLAnchorElement>('nav a[href="/settings"]')!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('[role="tab"][id="settings-tab-security"]')!.click());
   const current = host.querySelector<HTMLInputElement>('[aria-label="Mật khẩu hiện tại"]')!;
   const next = host.querySelector<HTMLInputElement>('[aria-label="Mật khẩu mới"]')!;
   expect(current.type).toBe("password");
