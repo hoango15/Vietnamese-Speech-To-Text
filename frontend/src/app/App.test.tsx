@@ -62,6 +62,17 @@ beforeEach(() => {
     if (url === "/api/auth/refresh")
       return Response.json({ detail: "Phiên đã hết hạn." }, { status: 401 });
     if (url === "/api/dashboard") return Response.json(dashboard);
+    if (url === "/api/payments/resources") return Response.json({
+      enabled: true, free_daily_limit: 3, free_remaining: 2, free_max_minutes: 10,
+      personal: { wallet_id: "test-wallet", balance: 200000, can_topup: true }, company: null,
+    });
+    if (url === "/api/payments/packages" || url === "/api/payments/resources/usage" || url.startsWith("/api/payments/history?")) {
+      return Response.json({ items: [], total: 0 });
+    }
+    if (url === "/api/payments/by-reference/test-return") return Response.json({
+      payment_id: "test-payment", payment_kind: "TOPUP", credit_amount: 200000, amount: 50000,
+      vnp_payment_status: "SUCCESS", vnp_txn_ref: "test-return",
+    });
     if (url === "/api/organizations/current") return Response.json({ organization_id: "test-org", organization_name: "Workspace thử nghiệm" });
     if (url === "/api/system/capabilities") return Response.json({ asr: true, asr_provider: "local", asr_model: "test", ocr: true, diarization: false, text_provider: "local", llm: false, grammar: true, max_upload_bytes: 1048576 });
     if (url === "/api/assistant/capabilities") return Response.json({ enabled: false });
@@ -280,7 +291,7 @@ it("restores an existing session without displaying the login form", async () =>
   await renderApp();
   expect(host.textContent).toContain(session.user.email);
   expect(host.querySelector(".auth-form")).toBeNull();
-  expect(pageRequestUrls()).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7"]);
+  expect(pageRequestUrls()).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7", "/api/payments/resources"]);
 });
 
 it.each([
@@ -306,7 +317,7 @@ it("logs out only after confirmation then allows another login", async () => {
   await renderApp();
   await act(async () => host.querySelector<HTMLAnchorElement>('a[href="/logout"]')!.click());
   expect(host.textContent).toContain("Xác nhận đăng xuất");
-  expect(pageRequestUrls()).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7"]);
+  expect(pageRequestUrls()).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7", "/api/payments/resources"]);
   fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
   await submit();
   expect(fetchMock.mock.calls.at(-1)?.[0]).toBe("/api/auth/logout");
@@ -323,7 +334,26 @@ it("renders the protected workspace shell and loads the Dashboard and activity A
   expect(host.querySelector("main#main-content")).not.toBeNull();
   expect(host.querySelector("footer")).not.toBeNull();
   expect(host.querySelector('a[href="#main-content"]')).not.toBeNull();
-  expect(pageRequestUrls()).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7"]);
+  expect(pageRequestUrls()).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7", "/api/payments/resources"]);
+});
+
+it("opens payment from the workspace and shows the wallet summary", async () => {
+  fetchMock.mockResolvedValueOnce(Response.json(session));
+  await renderApp();
+  expect(host.querySelector(".wallet-overview")?.textContent).toContain("2/3 lượt còn lại");
+  await act(async () => host.querySelector<HTMLAnchorElement>('nav a[href="/payments"]')!.click());
+  expect(window.location.pathname).toBe("/payments");
+  expect(host.querySelector("main h1")?.textContent).toBe("Ví Redis và thanh toán");
+  expect(host.textContent).toContain("Lịch sử thanh toán");
+});
+
+it("loads the confirmed payment from a direct VNPAY return URL", async () => {
+  window.history.replaceState(null, "", "/payment-result?vnp_TxnRef=test-return");
+  fetchMock.mockResolvedValueOnce(Response.json(session));
+  await renderApp();
+  expect(pageRequestUrls()).toContain("/api/payments/by-reference/test-return");
+  expect(host.querySelector("main h1")?.textContent).toBe("Thanh toán thành công");
+  expect(host.querySelector("main")?.textContent).toContain("test-return");
 });
 
 it("returns to the requested protected URL after login", async () => {
@@ -365,7 +395,7 @@ it("renders the seven latest activities and labels system events", async () => {
   expect(entries[0].querySelector("time")?.textContent).toBe("11/11/2026");
   expect(entries[0].querySelector("time")?.getAttribute("datetime")).toBe("2026-11-11T12:00:00Z");
   expect(host.querySelector(".activity-card")?.textContent).not.toContain("Hoạt động cũ hơn");
-  expect(pageRequestUrls()).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7"]);
+  expect(pageRequestUrls()).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7", "/api/payments/resources"]);
 });
 
 it("shows an empty activity message when the API returns no events", async () => {
@@ -386,7 +416,7 @@ it("navigates between workspace sections and marks only the active sidebar link"
   expect(host.querySelectorAll('nav a[aria-current="page"]')).toHaveLength(1);
   expect(host.querySelector("main h1")?.textContent).toBe("Kho tệp");
   expect(host.querySelector("main")?.textContent).toContain("sẽ được bổ sung");
-  expect(pageRequestUrls()).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7"]);
+  expect(pageRequestUrls()).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7", "/api/payments/resources"]);
 });
 
 it("routes header search and loads transcript matches for the trimmed query", async () => {
@@ -742,7 +772,7 @@ it("shows the Dashboard API error and reloads successfully on retry", async () =
   expect(host.querySelector('main [role="alert"]')).toBeNull();
   expect(host.querySelector(".stat-value")?.textContent).toBe("12");
   expect(pageRequestUrls())
-    .toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7", "/api/dashboard"]);
+    .toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7", "/api/dashboard", "/api/payments/resources"]);
 });
 
 it("cancels the pending Dashboard request when leaving the page", async () => {

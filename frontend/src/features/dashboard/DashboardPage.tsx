@@ -9,6 +9,7 @@ import { bytes, date, time } from "../../shared/lib/format";
 import { Empty, ErrorBox, Loading, PageTitle, Pagination } from "../../shared/ui/components";
 import { useAuth } from "../auth/AuthProvider";
 import { useAuditDeletion } from "../activity/useAuditDeletion";
+import { WalletOverview } from "../payments/WalletOverview";
 import "./dashboard.css";
 
 export function DashboardPage() {
@@ -76,6 +77,7 @@ export function DashboardPage() {
           <AudioLines className="art-audio" size={29} />
         </div>
       </section>
+      <WalletOverview />
       <div className="stats-grid dashboard-stats">
         {[
           {

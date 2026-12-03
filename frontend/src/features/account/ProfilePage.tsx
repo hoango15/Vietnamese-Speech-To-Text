@@ -6,6 +6,7 @@ import { useAction } from "../../shared/hooks/useAction";
 import { Avatar, ErrorBox, Loading, PageTitle } from "../../shared/ui/components";
 import type { User } from "../../shared/types";
 import { useResource } from "../../shared/hooks/useResource";
+import { WalletOverview } from "../payments/WalletOverview";
 import "./account.css";
 
 const roleNames: Record<string, string> = { ADMIN: "Quản trị viên", COMPANY_OWNER: "Chủ công ty", MANAGER: "Quản lý", MEMBER: "Thành viên", VIEWER: "Người xem" };
@@ -31,6 +32,7 @@ export function ProfilePage() {
   };
   return <>
     <PageTitle title="Hồ sơ của tôi" subtitle="Thông tin tài khoản và vai trò trong không gian làm việc." />
+    <WalletOverview />
     <section className="card panel account-page">
       <div className="account-identity"><Avatar name={profile.full_name} /><div><h2>{profile.full_name}</h2><p>{profile.email}</p><button type="button" className="text-link copy-email" onClick={() => action.run(() => navigator.clipboard.writeText(profile.email), "Đã sao chép email.")}><Copy size={14} />Sao chép email</button></div></div>
       {resource.error && <ErrorBox error={resource.error} retry={resource.reload} />}

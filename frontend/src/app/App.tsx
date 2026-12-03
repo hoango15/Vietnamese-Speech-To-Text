@@ -12,6 +12,8 @@ import { DashboardPage } from "../features/dashboard/DashboardPage";
 import { GlossaryPage } from "../features/glossary/GlossaryPage";
 import { SearchPage } from "../features/search/SearchPage";
 import { ProfilePage } from "../features/account/ProfilePage";
+import { PaymentPage } from "../features/payments/PaymentPage";
+import { PaymentResultPage } from "../features/payments/PaymentResultPage";
 import { WorkspaceSettingsPage } from "../features/settings/WorkspaceSettingsPage";
 import { NotificationsPage } from "../features/notifications/NotificationsPage";
 import { LogoutPage } from "../features/auth/LogoutPage";
@@ -60,7 +62,11 @@ export default function App() {
           { path: "profile", element: <ProfilePage /> },
           { path: "settings", element: <WorkspaceSettingsPage /> },
           { path: "notifications", element: <NotificationsPage /> },
-          ...workspaceSections.filter((section) => !["/", "/my-projects", "/glossaries", "/search", "/profile", "/settings", "/notifications"].includes(section.path)).map((section) => ({
+          { path: "payments", element: <PaymentPage /> },
+          { path: "payments/history", element: <PaymentPage /> },
+          { path: "payments/:paymentId", element: <PaymentResultPage /> },
+          { path: "payment-result", element: <PaymentResultPage /> },
+          ...workspaceSections.filter((section) => !["/", "/my-projects", "/glossaries", "/search", "/profile", "/settings", "/notifications", "/payments"].includes(section.path)).map((section) => ({
             path: section.path === "/projects" ? "projects/*" : section.path.slice(1),
             element: <WorkspaceSection section={section} />,
           })),

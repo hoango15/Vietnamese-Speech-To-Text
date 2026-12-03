@@ -89,7 +89,10 @@ export function WorkspaceLayout() {
     return <Navigate to="/login" replace state={{ from: location.pathname + location.search + location.hash }} />;
   }
 
-  const current = workspaceSections.find((section) => section.path === location.pathname);
+  const sectionPath = matchPath("/payments/*", location.pathname) || location.pathname === "/payment-result"
+    ? "/payments"
+    : location.pathname;
+  const current = workspaceSections.find((section) => section.path === sectionPath);
 
   return (
     <div className="app">
