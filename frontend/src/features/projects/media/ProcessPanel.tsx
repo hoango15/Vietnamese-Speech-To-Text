@@ -8,6 +8,7 @@ import { useAction } from "../../../shared/hooks/useAction";
 import { useResource } from "../../../shared/hooks/useResource";
 import { message } from "../../../shared/lib/errors";
 import { JobCard } from "../jobs/JobCard";
+import { PaymentRequiredError, startProcessing } from "../../payments/service";
 
 function useActiveJobs(projectId: string) {
   const [version, setVersion] = useState(0);
@@ -53,6 +54,7 @@ export function ProcessPanel({ project, media, onComplete, disabled = false }: {
     [diarization, setDiarization] = useState(false),
     [speakerCount, setSpeakerCount] = useState(""),
     [validation, setValidation] = useState(""),
+    [checkout, setCheckout] = useState<{ context: string; url: string } | null>(null),
     [lastJob, setLastJob] = useState<Job | null>(null),
     action = useAction();
   const image = media?.media_kind_code === "ORIGINAL_IMAGE",
@@ -62,6 +64,15 @@ export function ProcessPanel({ project, media, onComplete, disabled = false }: {
     currentJob = localJob && ["QUEUED", "RUNNING"].includes(localJob.job_status_code) ? localJob :
       jobs.data.find(job => job.media_file_id === media?.media_file_id && job.job_id !== localJob?.job_id) ?? localJob,
     active = !!currentJob && ["QUEUED", "RUNNING"].includes(currentJob.job_status_code);
+  const request = media && {
+    media_file_id: media.media_file_id,
+    ...(glossary ? { glossary_id: glossary } : {}),
+    is_minutes_requested: minutes && !image,
+    is_diarization_requested: separateSpeakers,
+    ...(separateSpeakers && speakerCount.trim() ? { expected_speaker_count: Number(speakerCount) } : {}),
+  };
+  const checkoutContext = JSON.stringify([project.project_id, request]);
+
   return <section className="processing-card" aria-label="Xử lý nội dung">
     <div className="section-heading"><h3>Xử lý nội dung</h3><span className="badge">{image ? "OCR" : "ASR"}</span></div>
     {capabilities.error && <ErrorBox error={capabilities.error} retry={capabilities.reload} />}
@@ -106,17 +117,22 @@ export function ProcessPanel({ project, media, onComplete, disabled = false }: {
             return;
           }
           setValidation("");
+          setCheckout(null);
           action.run(async () => {
-            if (!media) return;
-            setLastJob(await api.request<Job>(`/projects/${project.project_id}/jobs`, { method: "POST", body: {
-              media_file_id: media.media_file_id,
-              ...(glossary ? { glossary_id: glossary } : {}),
-              is_minutes_requested: minutes && !image,
-              is_diarization_requested: separateSpeakers,
-              ...(separateSpeakers && speakerCount.trim() ? { expected_speaker_count: Number(speakerCount) } : {}),
-            } }));
+            if (!request) return;
+            try {
+              setLastJob(await startProcessing(project.project_id, request));
+            } catch (error) {
+              if (error instanceof PaymentRequiredError) {
+                setCheckout({ context: checkoutContext, url: error.checkoutUrl });
+              }
+              throw error;
+            }
           }, "Đã đưa yêu cầu vào hàng chờ.");
         }}><Play size={16} />{action.busy ? "Đang tạo yêu cầu…" : image ? "Nhận dạng văn bản" : "Bắt đầu xử lý"}</button>
+      {checkout && checkout.context === checkoutContext && !disabled && !active && !action.busy && (
+        <Link className="button secondary" to={checkout.url}>Xem báo giá và xác nhận xử lý</Link>
+      )}
       {media && supported === false && <p className="small-text danger">Máy chủ chưa cấu hình khả năng này.</p>}
     </fieldset>}
     {currentJob && <JobCard job={currentJob} canEdit={project.can_edit && !project.deleted_at && !disabled}

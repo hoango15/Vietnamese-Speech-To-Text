@@ -15,7 +15,7 @@ const project: Project = { project_id: "p1", project_title: "Họp", project_des
 afterEach(async () => { if (root) await act(() => root.unmount()); document.body.innerHTML = ""; vi.useRealTimers(); vi.unstubAllGlobals(); });
 async function mount(available: boolean, image = false, remote = false, options: {
   project?: Partial<Project>; disabled?: boolean; supported?: boolean; job?: Partial<Job>; jobError?: boolean; onComplete?: () => void;
-  history?: Partial<Job>[]; laterPageError?: boolean;
+  history?: Partial<Job>[]; laterPageError?: boolean; paymentRequired?: boolean;
 } = {}) {
   const posts: Record<string, unknown>[] = [];
   const media: Media = { media_file_id: "m1", project_id: "p1", mime_type: image ? "image/png" : "audio/wav",
@@ -26,7 +26,12 @@ async function mount(available: boolean, image = false, remote = false, options:
   vi.stubGlobal("fetch", async (url: string, request: RequestInit) => {
     if (url === "/api/system/capabilities") return Response.json({ asr: options.supported ?? true, ocr: options.supported ?? true, diarization: available, llm: false,
       asr_model: remote ? "colab-whisper" : "base", asr_provider: remote ? "colab" : "local", max_upload_bytes: 100000 });
-    if (url === "/api/projects/p1/jobs" && request.method === "POST") { posts.push(JSON.parse(request.body as string)); return Response.json(job, { status: 201 }); }
+    if (url === "/api/projects/p1/jobs" && request.method === "POST") {
+      posts.push(JSON.parse(request.body as string));
+      return options.paymentRequired
+        ? Response.json({ detail: "Hãy xem báo giá và xác nhận số điểm." }, { status: 402 })
+        : Response.json(job, { status: 201 });
+    }
     if (url === "/api/jobs/j1") return Response.json({ ...job, ...options.job });
     if (url.startsWith("/api/projects/p1/jobs")) {
       const query = new URL(url, "http://localhost").searchParams;
@@ -61,6 +66,22 @@ it("sends diarization opt-in and an optional speaker count to the actual job end
   await chooseCount(host, "2");
   await start(host);
   expect(posts).toEqual([{ media_file_id: "m1", is_minutes_requested: false, is_diarization_requested: true, expected_speaker_count: 2 }]);
+});
+
+it("links to the quote with the selected file and options after a payment-required response", async () => {
+  const { host, posts } = await mount(true, false, false, { paymentRequired: true });
+  const checkbox = host.querySelector<HTMLInputElement>('[aria-label="Tự phân biệt người nói"]')!;
+  await act(() => checkbox.click());
+  await chooseCount(host, "2");
+  await start(host);
+  const link = host.querySelector<HTMLAnchorElement>('a[href^="/payments?"]')!;
+  const url = new URL(link.href, "http://localhost");
+  expect(url.searchParams.get("project_id")).toBe("p1");
+  expect(JSON.parse(url.searchParams.get("options")!)).toEqual(posts[0]);
+  expect(host.querySelector('[role="progressbar"]')).toBeNull();
+
+  await chooseCount(host, "3");
+  expect(host.querySelector('a[href^="/payments?"]')).toBeNull();
 });
 
 it.each(["QUEUED", "RUNNING"])("finds a selected source's %s job beyond the first history page", async status => {
