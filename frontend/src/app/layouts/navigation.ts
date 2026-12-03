@@ -34,8 +34,13 @@ export const workspaceNavigation: WorkspaceDestination[] = [
   { path: "/payments", label: "Thanh toán", icon: CreditCard },
 ];
 
+export const adminPaymentSection: WorkspaceDestination = {
+  path: "/admin/resources", label: "Gói và ví Redis", icon: CreditCard, roles: ["ADMIN"],
+};
+
 export const managementNavigation: WorkspaceDestination[] = [
   { path: "/admin", label: "Quản trị hệ thống", icon: ShieldCheck, roles: ["ADMIN"] },
+  adminPaymentSection,
   { path: "/company", label: "Quản trị công ty", icon: ShieldCheck, roles: ["COMPANY_OWNER"] },
   { path: "/settings", label: "Cài đặt", icon: Settings },
 ];

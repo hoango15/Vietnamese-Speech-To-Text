@@ -66,7 +66,9 @@ beforeEach(() => {
       enabled: true, free_daily_limit: 3, free_remaining: 2, free_max_minutes: 10,
       personal: { wallet_id: "test-wallet", balance: 200000, can_topup: true }, company: null,
     });
-    if (url === "/api/payments/packages" || url === "/api/payments/resources/usage" || url.startsWith("/api/payments/history?")) {
+    if (url === "/api/payments/packages" || url === "/api/payments/resources/usage" || url.startsWith("/api/payments/history?")
+      || url === "/api/payments/admin/packages" || url.startsWith("/api/payments/admin/credit-history?")
+      || url.startsWith("/api/users?active=true&")) {
       return Response.json({ items: [], total: 0 });
     }
     if (url === "/api/payments/by-reference/test-return") return Response.json({
@@ -704,15 +706,25 @@ it.each([
   const admin = host.querySelector('nav a[href="/admin"]');
   const company = host.querySelector('nav a[href="/company"]');
   expect(Boolean(admin)).toBe(managementPath === "/admin");
+  expect(Boolean(host.querySelector('nav a[href="/admin/resources"]'))).toBe(role === "ADMIN");
   expect(Boolean(company)).toBe(managementPath === "/company");
 });
 
-it("rejects direct management navigation by a member", async () => {
-  window.history.replaceState(null, "", "/admin");
+it.each(["/admin", "/admin/resources"])("rejects direct management navigation by a member at %s", async (path) => {
+  window.history.replaceState(null, "", path);
   fetchMock.mockResolvedValueOnce(Response.json(session));
   await renderApp();
   expect(host.querySelector("main h1")?.textContent).toBe("Bạn không có quyền truy cập");
   expect(pageRequestUrls()).toEqual(["/api/auth/refresh"]);
+});
+
+it("opens payment administration for an admin and reads its packages and credit history", async () => {
+  window.history.replaceState(null, "", "/admin/resources");
+  fetchMock.mockResolvedValueOnce(Response.json({ ...session, user: { ...session.user, user_role_code: "ADMIN" } }));
+  await renderApp();
+  expect(host.querySelector("main h1")?.textContent).toBe("Gói và ví Redis");
+  expect(pageRequestUrls()).toContain("/api/payments/admin/packages");
+  expect(pageRequestUrls()).toContain("/api/payments/admin/credit-history?page=1&q=");
 });
 
 it("lets the user cancel logout and return to the previous workspace section", async () => {

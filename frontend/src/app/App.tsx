@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   createBrowserRouter,
   Link,
@@ -14,17 +14,19 @@ import { SearchPage } from "../features/search/SearchPage";
 import { ProfilePage } from "../features/account/ProfilePage";
 import { PaymentPage } from "../features/payments/PaymentPage";
 import { PaymentResultPage } from "../features/payments/PaymentResultPage";
+import { AdminResources } from "../features/admin/AdminResources";
 import { WorkspaceSettingsPage } from "../features/settings/WorkspaceSettingsPage";
 import { NotificationsPage } from "../features/notifications/NotificationsPage";
 import { LogoutPage } from "../features/auth/LogoutPage";
 import { Loading } from "../shared/ui/components";
 import { NoticeProvider } from "../shared/ui/NoticeProvider";
 import { WorkspaceLayout } from "./layouts/WorkspaceLayout";
-import { workspaceSections, type WorkspaceDestination } from "./layouts/navigation";
+import { adminPaymentSection, workspaceSections, type WorkspaceDestination } from "./layouts/navigation";
 
-function WorkspaceSection({ section }: { section: WorkspaceDestination }) {
+function WorkspaceSection({ section, children }: { section: WorkspaceDestination; children?: ReactNode }) {
   const { user } = useAuth();
   const denied = section.roles && (!user || !section.roles.includes(user.user_role_code));
+  if (!denied && children) return <>{children}</>;
   return (
     <section className="card panel stack">
       <h1>{denied ? "Bạn không có quyền truy cập" : section.label}</h1>
@@ -66,7 +68,13 @@ export default function App() {
           { path: "payments/history", element: <PaymentPage /> },
           { path: "payments/:paymentId", element: <PaymentResultPage /> },
           { path: "payment-result", element: <PaymentResultPage /> },
-          ...workspaceSections.filter((section) => !["/", "/my-projects", "/glossaries", "/search", "/profile", "/settings", "/notifications", "/payments"].includes(section.path)).map((section) => ({
+          {
+            path: adminPaymentSection.path.slice(1),
+            element: <WorkspaceSection section={adminPaymentSection}><AdminResources /></WorkspaceSection>,
+          },
+          ...workspaceSections.filter((section) => ![
+            "/", "/my-projects", "/glossaries", "/search", "/profile", "/settings", "/notifications", "/payments", adminPaymentSection.path,
+          ].includes(section.path)).map((section) => ({
             path: section.path === "/projects" ? "projects/*" : section.path.slice(1),
             element: <WorkspaceSection section={section} />,
           })),

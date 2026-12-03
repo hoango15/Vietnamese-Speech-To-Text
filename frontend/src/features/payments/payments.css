@@ -25,6 +25,11 @@
 .payment-table th, .payment-table td { padding: 14px 10px; text-align: left; border-bottom: 1px solid var(--border, #e6e8ee); }
 .payment-pagination { display: flex; gap: 16px; align-items: center; justify-content: flex-end; margin-top: 20px; }
 .upload-checkouts { display: grid; gap: 10px; padding: 16px 0; }
+.payment-admin-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+.payment-admin .panel h2 { margin: 0; }
+@media (max-width: 1000px) {
+  .payment-admin-grid { grid-template-columns: 1fr; }
+}
 @media (max-width: 600px) {
   .payment-checkout, .payment-history { padding: 16px; }
   .payment-history .section-heading { align-items: stretch; flex-direction: column; }
