@@ -1,0 +1,15 @@
+.minutes-form { gap: 24px; }
+.minutes-form fieldset { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.minutes-form .notice-inline { margin-bottom: 2px; }
+.minutes-form label { font-size: 11px; }
+.minutes-form input, .minutes-form textarea, .minutes-form select { font-size: 12px; }
+.minutes-form h3 { font-size: 12px; }
+.minutes-form .subsection-heading { display: flex; align-items: center; justify-content: space-between; gap: 13px; padding-top: 12px; border-top: 1px solid var(--border); }
+.minutes-form .nested-card { border: 1px solid var(--border); background: #fcfdfe; border-radius: 8px; padding: 17px; display: flex; flex-direction: column; gap: 16px; }
+.minutes-form .nested-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.minutes-form .nested-heading strong { font-size: 10px; color: var(--muted); font-weight: 500; }
+.minutes-form .nested-heading .icon-button { width: 23px; height: 23px; }
+@media (max-width: 600px) {
+  .minutes-form .inline-form { flex-direction: column; align-items: stretch; }
+  .minutes-form .subsection-heading { flex-wrap: wrap; }
+}
