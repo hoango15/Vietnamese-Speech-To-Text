@@ -1,589 +1,268 @@
-<div align="center">
+# Thanh Âm
 
-# 🎙️ Speech Processing System
+**Chuyển lời nói tiếng Việt thành bản ghi có mốc thời gian, phụ đề và biên bản cuộc họp.**
 
-**Hệ thống chuyển đổi giọng nói tiếng Việt thành văn bản, tạo phụ đề và biên bản cuộc họp tự động**
+Thanh Âm giúp cá nhân và nhóm làm việc với bản thu, video và tài liệu ảnh trong cùng một dự án. Người dùng có thể nghe lại đúng đoạn cần kiểm tra, sửa lời thoại, phân biệt người nói và xuất kết quả để chia sẻ.
 
-*Vietnamese Speech-to-Text, Automatic Subtitle and Meeting Minutes Generation System*
+[Chức năng](#chuc-nang) · [Kiến trúc](#kien-truc) · [Cài đặt](#cai-dat) · [API](#api) · [Kiểm thử](#kiem-thu) · [Đóng góp](#dong-gop)
 
-![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
-![React](https://img.shields.io/badge/React-61DAFB?logo=react&logoColor=black)
-![PyTorch](https://img.shields.io/badge/PyTorch-EE4C2C?logo=pytorch&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
-![Status](https://img.shields.io/badge/Status-In%20Development-orange)
+> **Trạng thái tích hợp**
+>
+> Nhánh `main` lưu tài liệu chung. Mã giao diện và máy chủ nằm trên hai nhánh riêng. Để chạy toàn hệ thống từ đầu, cần thêm lược đồ PostgreSQL, các migration và cấu hình triển khai tương thích. Các thành phần này chưa có đầy đủ trong ba nhánh bên dưới.
 
-</div>
-
----
-
-## 📑 Mục lục
-
-1. [Giới thiệu](#-giới-thiệu)
-2. [Bài toán và động lực](#-bài-toán-và-động-lực)
-3. [Mục tiêu](#-mục-tiêu)
-4. [Chức năng chính](#-chức-năng-chính)
-5. [Kiến trúc hệ thống](#-kiến-trúc-hệ-thống)
-6. [Quy trình xử lý](#-quy-trình-xử-lý)
-7. [Công nghệ sử dụng](#-công-nghệ-sử-dụng)
-8. [Cấu trúc thư mục](#-cấu-trúc-thư-mục)
-9. [Cài đặt và chạy hệ thống](#-cài-đặt-và-chạy-hệ-thống)
-10. [Tài liệu API](#-tài-liệu-api)
-11. [Thiết kế cơ sở dữ liệu](#-thiết-kế-cơ-sở-dữ-liệu)
-12. [Đánh giá hệ thống](#-đánh-giá-hệ-thống)
-13. [Kết quả thực nghiệm](#-kết-quả-thực-nghiệm)
-14. [Giao diện](#-giao-diện)
-15. [Lộ trình phát triển](#-lộ-trình-phát-triển)
-16. [Hạn chế và hướng mở rộng](#-hạn-chế-và-hướng-mở-rộng)
-17. [Thành viên thực hiện](#-thành-viên-thực-hiện)
-18. [Tài liệu tham khảo](#-tài-liệu-tham-khảo)
-19. [Giấy phép](#-giấy-phép)
-
----
-
-## 📌 Giới thiệu
-
-**Speech Processing System** là hệ thống ứng dụng trí tuệ nhân tạo nhằm tự động hóa việc chuyển đổi, phân tích và tổng hợp nội dung từ dữ liệu âm thanh và video, **tập trung vào tiếng Việt**.
-
-Người dùng chỉ cần tải lên một tệp ghi âm hoặc video (cuộc họp, bài giảng, phỏng vấn, podcast...), hệ thống sẽ tự động trả về:
-
-- 📝 **Transcript** có mốc thời gian.
-- 👥 **Phân tách người nói** (Speaker Diarization).
-- 🎬 **Phụ đề** (`.srt`, `.vtt`).
-- 📋 **Bản tóm tắt** nội dung.
-- 🗂️ **Biên bản cuộc họp** gồm quyết định, công việc, người phụ trách, thời hạn.
-
-```text
-Audio / Video
-      ↓
-Audio Processing
-      ↓
-Speech-to-Text
-      ↓
-Transcript
-      ↓
-Content Processing
-      ↓
-Subtitle / Summary / Meeting Minutes
-```
-
-Dự án kết hợp các lĩnh vực **Speech Processing**, **Natural Language Processing (NLP)**, **Backend API** và **Web Application**.
-
----
-
-## 💡 Bài toán và động lực
-
-| Vấn đề thực tế | Giải pháp của hệ thống |
+| Muốn xem | Nơi bắt đầu |
 |---|---|
-| Gỡ băng thủ công một cuộc họp 1 giờ mất nhiều giờ làm việc | Tự động chuyển giọng nói thành văn bản trong thời gian ngắn |
-| Biên bản họp dễ thiếu sót, thiếu nhất quán | Tự động trích xuất quyết định, công việc, người phụ trách, thời hạn |
-| Làm phụ đề video tốn thời gian căn chỉnh | Tự động tạo phụ đề `.srt` / `.vtt` có timestamp |
-| Nhiều công cụ nước ngoài hỗ trợ tiếng Việt chưa tốt (thanh điệu, giọng vùng miền) | Sử dụng và so sánh các mô hình tối ưu cho tiếng Việt như PhoWhisper |
-| Dữ liệu cuộc họp nội bộ nhạy cảm | Hỗ trợ triển khai on-premise bằng Docker, không bắt buộc gửi dữ liệu ra ngoài |
+| Giao diện, điều hướng, biểu mẫu và kiểm thử React | [Nhánh front-end](https://github.com/hoango15/Vietnamese-Speech-To-Text/tree/front-end/frontend) · [Hướng dẫn frontend](https://github.com/hoango15/Vietnamese-Speech-To-Text/blob/front-end/frontend/README.md) |
+| API, phân quyền, xử lý AI và tác vụ nền | [Nhánh back-end](https://github.com/hoango15/Vietnamese-Speech-To-Text/tree/back-end/backend) · [Điểm khởi tạo FastAPI](https://github.com/hoango15/Vietnamese-Speech-To-Text/blob/back-end/backend/app/main.py) |
+| Quy tắc làm việc của nhóm | [Quy ước Git](https://github.com/hoango15/Vietnamese-Speech-To-Text/blob/main/git-conventions.md) |
 
----
+<a id="chuc-nang"></a>
 
-## 🎯 Mục tiêu
+## 1. Chức năng
 
-- Chuyển đổi giọng nói thành văn bản với độ chính xác cao.
-- Hỗ trợ xử lý nội dung **tiếng Việt** (thanh điệu, giọng vùng miền, từ vay mượn).
-- Tạo transcript kèm thời gian bắt đầu/kết thúc cho từng đoạn nói.
-- Tự động tạo phụ đề từ transcript.
-- Nhận diện và phân tách người nói.
-- Tóm tắt nội dung từ transcript.
-- Tự động tạo biên bản cuộc họp có cấu trúc.
-- Xuất kết quả dưới nhiều định dạng.
-- Đánh giá định lượng độ chính xác bằng WER, CER và so sánh nhiều mô hình.
-- Xây dựng giao diện web thân thiện, dễ sử dụng.
+### Từ một bản thu đến biên bản cuộc họp
 
----
+1. **Tạo dự án** và cấp quyền cho những người cùng làm việc.
+2. **Thêm nguồn** bằng cách tải âm thanh, video hoặc ảnh lên. Với dự án hỗ trợ ghi âm, người dùng có thể xem chữ nháp trong lúc thu.
+3. **Chọn tác vụ** phù hợp. Đối với âm thanh hoặc video, bật phân biệt người nói, tạo biên bản hoặc cả hai. Với ảnh, dùng OCR để đọc văn bản.
+4. **Theo dõi tiến độ** trong lịch sử xử lý. Khi tác vụ hoàn tất, đối chiếu mốc thời gian với bản gốc, sửa câu chữ và tên người nói.
+5. **Xuất kết quả** theo nhu cầu. Dùng SRT hoặc VTT cho phụ đề, TXT cho văn bản thuần, DOCX hoặc PDF cho tài liệu. Định dạng khả dụng phụ thuộc loại nguồn.
 
-## 🚀 Chức năng chính
+### Sáu nhóm chức năng
 
-### 1. Speech-to-Text
-Tải lên tệp âm thanh hoặc video, hệ thống chuyển đổi giọng nói thành văn bản.
-
-**Định dạng đầu vào hỗ trợ:** `mp3`, `wav`, `m4a`, `flac`, `mp4`, `mkv`, `webm`.
-
-### 2. Timestamp
-Mỗi đoạn transcript được gắn thời gian bắt đầu và kết thúc:
-
-```text
-00:00:12 → 00:00:16
-Hôm nay chúng ta sẽ báo cáo tiến độ dự án.
-
-00:00:16 → 00:00:21
-Phần backend hiện tại đã hoàn thành.
-```
-
-### 3. Speaker Diarization
-Phân biệt các người nói khác nhau trong cùng một đoạn hội thoại:
-
-```text
-Speaker 1:
-Hôm nay chúng ta sẽ bắt đầu cuộc họp.
-
-Speaker 2:
-Em xin báo cáo tiến độ của phần backend.
-
-Speaker 1:
-Còn phần database hiện tại như thế nào?
-```
-
-Người dùng có thể **đổi tên người nói** (ví dụ `Speaker 1` → `Anh Minh`) trên giao diện.
-
-### 4. Automatic Subtitle
-Tạo phụ đề tự động từ transcript và timestamp, hỗ trợ `.srt` và `.vtt`.
-
-```srt
-1
-00:00:12,000 --> 00:00:16,000
-Hôm nay chúng ta sẽ báo cáo tiến độ dự án.
-
-2
-00:00:16,000 --> 00:00:21,000
-Phần backend hiện tại đã hoàn thành.
-```
-
-### 5. Text Summarization
-Tóm tắt transcript thành các ý chính, hỗ trợ cả transcript dài (chia đoạn → tóm tắt từng đoạn → tổng hợp).
-
-### 6. Meeting Minutes
-Trích xuất tự động:
-
-- Nội dung chính
-- Các quyết định
-- Công việc cần thực hiện (action items)
-- Người phụ trách
-- Thời hạn
-- Vấn đề tồn đọng
-- Kết luận cuộc họp
-
-### 7. Chỉnh sửa và Export
-Người dùng có thể **chỉnh sửa transcript trực tiếp** trên web trước khi xuất.
-
-| Nội dung | Định dạng hỗ trợ |
+| Nhóm | Phạm vi |
 |---|---|
-| Transcript | `TXT`, `JSON`, `DOCX`, `PDF` |
-| Subtitle | `SRT`, `VTT` |
-| Summary | `TXT`, `DOCX`, `PDF` |
-| Meeting Minutes | `DOCX`, `PDF`, `JSON` |
+| Xử lý âm thanh và AI | Nhận dạng lời nói, phân nhóm giọng, đối chiếu mẫu giọng trong dự án, chữ trực tiếp, trợ lý hỏi đáp và xác nhận thao tác. |
+| Dự án và tài liệu | Dự án cá nhân và nhóm, thành viên, phiên bản bản ghi, thuật ngữ, biên bản, đầu việc và xuất tài liệu. |
+| Tài khoản và xác thực | Đăng nhập, làm mới phiên, đăng xuất, hồ sơ và đổi mật khẩu. Xem lưu ý về OTP bên dưới. |
+| Công ty và phân quyền | Quản lý công ty, nhân viên, vai trò tài khoản và quyền đọc hoặc sửa dự án. |
+| Kho tệp và tìm kiếm | Tải lên theo phần, phát lại, tải xuống, lọc, tìm nội dung và đánh dấu thời điểm. |
+| Tài nguyên và quản trị | Ví tài nguyên, thanh toán VNPay, đối soát, thông báo, thống kê, nhật ký và giám sát tác vụ. |
 
----
+**Giới hạn cần biết khi ghép hai nhánh**
 
-## 🏗️ Kiến trúc hệ thống
+- Giao diện đăng ký và khôi phục mật khẩu yêu cầu OTP. Nhánh `back-end` hiện có đăng ký trực tiếp và chưa có đủ API OTP mà giao diện yêu cầu. Xem [hợp đồng xác thực của frontend](https://github.com/hoango15/Vietnamese-Speech-To-Text/blob/front-end/frontend/docs/AUTHENTICATION.md) và [các route xác thực của backend](https://github.com/hoango15/Vietnamese-Speech-To-Text/blob/back-end/backend/app/api/auth.py). Khi thử tích hợp, dùng tài khoản thử đã được cấp.
+- Phân biệt người nói tạo nhãn theo từng lần xử lý. Hệ thống chỉ gợi ý tên khi có mẫu phù hợp trong dự án. Người dùng nên kiểm tra lại tên, con số và thời hạn trước khi chia sẻ biên bản.
+- Chữ trực tiếp là bản nháp. Hãy lưu âm thanh và chạy nhận dạng đầy đủ nếu cần mốc thời gian và phụ đề.
 
-```text
-                    ┌───────────────────┐
-                    │    Web Client     │
-                    │      ReactJS      │
-                    └─────────┬─────────┘
-                              │  REST API (HTTPS)
-                              ▼
-                    ┌───────────────────┐
-                    │    Backend API    │
-                    │      FastAPI      │
-                    └─────────┬─────────┘
-                              │  Task Queue
-             ┌────────────────┼────────────────┐
-             │                │                │
-             ▼                ▼                ▼
-      Audio Processing    Speech-to-Text   Speaker
-          FFmpeg           Whisper Model   Diarization
-          + VAD            / PhoWhisper    (pyannote)
-             │                │                │
-             └────────────────┼────────────────┘
-                              ▼
-                    ┌───────────────────┐
-                    │    Transcript     │
-                    └─────────┬─────────┘
-                              │
-                ┌─────────────┼─────────────┐
-                ▼             ▼             ▼
-            Subtitle       Summary       Minutes
-                │             │             │
-                └─────────────┼─────────────┘
-                              ▼
-                    ┌───────────────────┐
-                    │     Database      │
-                    │    PostgreSQL     │
-                    └───────────────────┘
+<a id="kien-truc"></a>
+
+## 2. Kiến trúc
+
+```mermaid
+flowchart LR
+    U["Trình duyệt"] --> FE["React · TypeScript · Vite"]
+    FE -->|HTTP /api| API["FastAPI"]
+    API --> DB[("PostgreSQL")]
+    API --> FS[("Kho tệp dùng chung")]
+    API -->|Gửi mã tác vụ| R[("Redis")]
+    R --> W["Celery worker"]
+    W --> FS
+    W --> DB
+    W --> ASR["Whisper, Colab hoặc Deepgram"]
+    W --> SPK["Resemblyzer và scikit-learn"]
+    W --> OCR["Tesseract OCR"]
+    API --> CHAT["Trợ lý ngôn ngữ"]
+    API --> PAY["VNPay"]
 ```
 
-**Nguyên tắc thiết kế**
-
-- **Tách biệt thành phần:** frontend, backend và module AI độc lập, giao tiếp qua API.
-- **Xử lý bất đồng bộ:** tác vụ nặng (ASR, diarization) chạy nền qua hàng đợi, người dùng theo dõi tiến trình theo thời gian thực.
-- **Dễ thay thế mô hình:** module ASR dùng interface chung, có thể đổi giữa Whisper, PhoWhisper, faster-whisper mà không sửa backend.
-- **Dễ triển khai:** toàn bộ hệ thống đóng gói bằng Docker Compose.
-
----
-
-## 🔄 Quy trình xử lý
-
-```text
-1. Upload Audio / Video
-          ↓
-2. Extract Audio (FFmpeg, 16 kHz, mono)
-          ↓
-3. Pre-processing (chuẩn hóa âm lượng, giảm nhiễu)
-          ↓
-4. Voice Activity Detection (loại bỏ khoảng lặng)
-          ↓
-5. Speech-to-Text
-          ↓
-6. Timestamp Alignment
-          ↓
-7. Speaker Diarization
-          ↓
-8. Merge → Transcript (ASR + Speaker)
-          ↓
-9. Content Processing (chuẩn hóa văn bản, chia đoạn)
-          ↓
-10. Subtitle / Summary / Minutes
-          ↓
-11. Export Result
-```
-
----
-
-## 🧠 Công nghệ sử dụng
-
-| Lớp | Công nghệ | Vai trò |
+| Thành phần | Trách nhiệm | Mã nguồn |
 |---|---|---|
-| **AI / Speech** | Python, PyTorch, HuggingFace Transformers | Nền tảng huấn luyện và suy luận |
-| | Whisper, faster-whisper, PhoWhisper | Nhận dạng tiếng nói |
-| | pyannote.audio | Speaker Diarization |
-| | Silero VAD / WebRTC VAD | Phát hiện hoạt động giọng nói |
-| **NLP** | ViT5 / BARTpho / LLM | Tóm tắt, trích xuất biên bản |
-| **Audio** | FFmpeg, librosa | Trích xuất và tiền xử lý âm thanh |
-| **Backend** | FastAPI, REST API, Pydantic | Dịch vụ API |
-| | Celery + Redis *(hoặc BackgroundTasks)* | Hàng đợi xử lý nền |
-| **Frontend** | ReactJS, HTML, CSS, JavaScript | Giao diện người dùng |
-| **Database** | PostgreSQL | Lưu người dùng, tác vụ, transcript |
-| **Evaluation** | jiwer | Tính WER / CER |
-| **Deployment** | Docker, Docker Compose, Linux, Cloud Server | Đóng gói và triển khai |
+| Giao diện | Quản lý trạng thái trang, gọi API, hiển thị tiến độ và kết quả | [frontend/src/features](https://github.com/hoango15/Vietnamese-Speech-To-Text/tree/front-end/frontend/src/features) |
+| FastAPI và Pydantic | Kiểm tra đầu vào, phiên đăng nhập và quyền truy cập | [api](https://github.com/hoango15/Vietnamese-Speech-To-Text/tree/back-end/backend/app/api) · [core](https://github.com/hoango15/Vietnamese-Speech-To-Text/tree/back-end/backend/app/core) |
+| PostgreSQL và kho tệp | Lưu quan hệ, phiên bản, trạng thái tác vụ và nội dung tệp | [db.py](https://github.com/hoango15/Vietnamese-Speech-To-Text/blob/back-end/backend/app/core/db.py) · [media.py](https://github.com/hoango15/Vietnamese-Speech-To-Text/blob/back-end/backend/app/api/media.py) |
+| Redis và Celery | Chuyển tác vụ sang worker, tách xử lý dài khỏi yêu cầu HTTP | [jobs.py](https://github.com/hoango15/Vietnamese-Speech-To-Text/blob/back-end/backend/app/api/jobs.py) · [worker.py](https://github.com/hoango15/Vietnamese-Speech-To-Text/blob/back-end/backend/app/worker.py) |
+| Dịch vụ AI | Chuẩn bị âm thanh bằng FFmpeg, nhận dạng, phân nhóm giọng, trích xuất nội dung và trả lời theo nguồn | [services](https://github.com/hoango15/Vietnamese-Speech-To-Text/tree/back-end/backend/app/services) |
 
----
+### Vòng đời tác vụ
 
-## 📁 Cấu trúc thư mục
-
-```text
-speech-processing-system/
-│
-├── frontend/                  # Giao diện ReactJS
-│   ├── src/
-│   │   ├── components/
-│   │   ├── pages/
-│   │   └── services/          # Gọi API
-│   └── package.json
-│
-├── backend/                   # FastAPI
-│   ├── app/
-│   │   ├── api/               # Các endpoint
-│   │   ├── core/              # Cấu hình, bảo mật
-│   │   ├── models/            # ORM models
-│   │   ├── schemas/           # Pydantic schemas
-│   │   ├── services/          # Nghiệp vụ
-│   │   └── main.py
-│   └── requirements.txt
-│
-├── ai/
-│   ├── speech-to-text/        # Whisper / PhoWhisper
-│   ├── speaker-diarization/   # pyannote
-│   ├── subtitle/              # Sinh SRT / VTT
-│   └── summarization/         # Tóm tắt, biên bản họp
-│
-├── evaluation/                # Script đánh giá WER / CER
-│   ├── datasets/
-│   ├── run_eval.py
-│   └── results/
-│
-├── database/                  # Schema, migration
-│
-├── docs/                      # Báo cáo, sơ đồ, ảnh minh họa
-│
-├── tests/                     # Unit test, integration test
-│
-├── docker/                    # Dockerfile từng dịch vụ
-│
-├── .env.example
-├── .gitignore
-├── docker-compose.yml
-└── README.md
+```mermaid
+stateDiagram-v2
+    [*] --> QUEUED
+    QUEUED --> RUNNING
+    QUEUED --> CANCELED
+    RUNNING --> SUCCEEDED
+    RUNNING --> FAILED
+    RUNNING --> CANCELED
+    FAILED --> QUEUED : Thử lại
 ```
 
----
+Sơ đồ thể hiện các trạng thái chính mà người dùng theo dõi. Mã HTTP `201` cho biết API đã tạo tác vụ. Dùng `job_id` để kiểm tra trạng thái và lấy kết quả khi tác vụ đạt `SUCCEEDED`. Có thể hủy tác vụ đang chờ hoặc đang chạy. Chỉ tác vụ thất bại mới dùng được thao tác thử lại.
 
-## ⚙️ Cài đặt và chạy hệ thống
+<a id="cai-dat"></a>
 
-### Yêu cầu
+## 3. Cài đặt và chạy thử
 
-- Python **3.10+**
-- Node.js **18+**
-- FFmpeg
-- PostgreSQL 14+
-- Docker và Docker Compose *(khuyến nghị)*
-- GPU NVIDIA + CUDA *(không bắt buộc, giúp tăng tốc đáng kể)*
+Các lệnh dưới đây dùng PowerShell. Chọn cách phù hợp với bộ mã nguồn bạn đang có.
 
-### Cách 1: Chạy bằng Docker (khuyến nghị)
+### Cách A · Làm việc với các nhánh GitHub
 
-```bash
-# 1. Clone dự án
-git clone https://github.com/<username>/speech-processing-system.git
-cd speech-processing-system
+Tải một lần, sau đó dùng Git worktree để mở hai nhánh trong hai thư mục riêng.
 
-# 2. Tạo file môi trường
-cp .env.example .env
-
-# 3. Khởi chạy toàn bộ hệ thống
-docker compose up --build
+```powershell
+git clone https://github.com/hoango15/Vietnamese-Speech-To-Text.git
+Set-Location Vietnamese-Speech-To-Text
+git worktree add --detach ../thanh-am-web origin/front-end
+git worktree add --detach ../thanh-am-api origin/back-end
 ```
 
-Sau khi chạy:
+Hai thư mục dùng chế độ detached HEAD tại commit vừa tải. Nếu cần chỉnh sửa, tạo nhánh làm việc bằng `git switch -c` trước khi commit.
 
-| Dịch vụ | Địa chỉ |
-|---|---|
-| Web | http://localhost:3000 |
-| API | http://localhost:8000 |
-| Swagger UI | http://localhost:8000/docs |
+#### Giao diện
 
-### Cách 2: Chạy thủ công
+Dùng Node.js 22.12 trở lên thuộc dòng 22 hoặc Node.js 24, kèm npm. Chạy các lệnh sau từ thư mục `Vietnamese-Speech-To-Text`.
 
-**Backend**
-
-```bash
-cd backend
-python -m venv venv
-source venv/bin/activate        # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
-```
-
-**Frontend**
-
-```bash
-cd frontend
-npm install
+```powershell
+Set-Location ../thanh-am-web/frontend
+npm ci
 npm run dev
 ```
 
-### Biến môi trường (`.env`)
+Mở [trang đăng nhập](http://localhost:5173/login). Vite chuyển các yêu cầu `/api` đến `http://localhost:8000`. Có thể kiểm tra giao diện khi API chưa chạy, nhưng đăng nhập và dữ liệu dự án cần backend tương thích.
 
-```env
-# Database
-DATABASE_URL=postgresql://user:password@localhost:5432/speech_db
+#### API và worker
 
-# Model
-ASR_MODEL=vinai/PhoWhisper-medium      # hoặc openai/whisper-large-v3
-ASR_DEVICE=cuda                         # cuda | cpu
-HF_TOKEN=<your_huggingface_token>       # cần cho pyannote
+Mở cửa sổ PowerShell thứ hai tại thư mục `Vietnamese-Speech-To-Text`. Nên dùng Python 3.12 và môi trường ảo riêng.
 
-# Upload
-MAX_UPLOAD_SIZE_MB=500
+```powershell
+Set-Location ../thanh-am-api/backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+$env:JWT_SECRET = .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(48))"
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-> ⚠️ Mô hình `pyannote/speaker-diarization` yêu cầu chấp nhận điều khoản sử dụng trên HuggingFace và cung cấp token.
+Khóa trên chỉ dùng cho phiên thử cục bộ. Sau khi API khởi động, mở [Swagger UI](http://localhost:8000/docs) hoặc [kiểm tra tiến trình](http://localhost:8000/api/health). Để sử dụng nghiệp vụ, cần PostgreSQL đã có đúng lược đồ và dữ liệu khởi tạo, Redis và kho tệp dùng chung. Cấp biến môi trường cho các tiến trình trước khi khởi động.
 
----
+| Biến hoặc nhóm cấu hình | Ý nghĩa |
+|---|---|
+| `JWT_SECRET` | Khóa ký phiên tối thiểu 32 ký tự. Dùng cùng một giá trị ổn định cho các tiến trình của một môi trường. |
+| `DATABASE_URL`, `ORGANIZATION_ID` | Kết nối PostgreSQL và tổ chức đã được khởi tạo. |
+| `REDIS_URL` | Redis dùng cho hàng đợi và các thao tác phối hợp. |
+| `STORAGE_ROOT` | Thư mục lưu trữ mà API và worker cùng đọc, ghi được. |
+| `ALLOWED_ORIGINS` | Các địa chỉ frontend được phép gọi API. |
+| `ASR_PROVIDER`, `WHISPER_MODEL`, `WHISPER_MODEL_DIR` | Nguồn nhận dạng, tên và vị trí mô hình cục bộ. |
 
-## 🔌 Tài liệu API
+Tham khảo [cấu hình mẫu](https://github.com/hoango15/Vietnamese-Speech-To-Text/blob/back-end/.env.example) và [cách backend đọc cấu hình](https://github.com/hoango15/Vietnamese-Speech-To-Text/blob/back-end/backend/app/core/config.py). Không đưa khóa thật vào mã, bundle frontend hoặc Git.
 
-| Method | Endpoint | Mô tả |
+Khi đã có hạ tầng, cài FFmpeg và các phụ thuộc cho tính năng cần dùng. Với OCR, chuẩn bị Tesseract cùng dữ liệu ngôn ngữ phù hợp. Để thử worker trên Windows, chạy trong terminal riêng tại `thanh-am-api/backend` với cùng cấu hình API.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-worker.txt
+.\.venv\Scripts\python.exe -m celery -A app.worker:celery worker --pool=solo --loglevel=INFO
+```
+
+### Cách B · Chạy bộ tích hợp Docker của nhóm
+
+Chỉ áp dụng nếu thư mục làm việc đã có `compose.yaml`, `scripts/configure.py`, `scripts/setup_assistant_light.py`, `database/`, `backend/migrations/` và mã nguồn tương ứng. Cần Docker Desktop chạy Linux containers, Python 3.12 trở lên và Internet cho lần tải mô hình đầu tiên.
+
+```powershell
+if (!(Test-Path .env)) { python scripts/configure.py }
+python scripts/setup_assistant_light.py --download
+docker compose up -d --build
+docker compose ps
+```
+
+Mở [Thanh Âm](http://localhost:8080) và [Swagger UI](http://localhost:8000/docs). Khi sử dụng Whisper cục bộ hoặc cần chữ nháp trực tiếp, tải mô hình vào volume của worker một lần.
+
+```powershell
+docker compose exec -T worker python -c "import os, whisper; whisper.load_model(os.environ['WHISPER_MODEL'], download_root='/models')"
+```
+
+Nếu bản tích hợp yêu cầu OTP, cấu hình tài khoản gửi thư và mật khẩu ứng dụng ở phía máy chủ. Để tạo quản trị viên đầu tiên, thay địa chỉ mẫu bằng địa chỉ của bạn và nhập mật khẩu khi được hỏi.
+
+```powershell
+docker compose run --rm migrate python -m app.bootstrap admin --email admin@example.com
+```
+
+Dùng `docker compose stop` để dừng và `docker compose up -d` để mở lại. Lệnh `docker compose down -v` xóa volume, có thể làm mất dữ liệu.
+
+<a id="api"></a>
+
+## 4. API và ví dụ xử lý
+
+Backend dùng tiền tố `/api`. Xem toàn bộ hợp đồng của phiên bản đang chạy tại [OpenAPI JSON](http://localhost:8000/openapi.json). Các thao tác trên dự án cần phiên hợp lệ và quyền tương ứng.
+
+| Thao tác | Phương thức | Đường dẫn |
 |---|---|---|
-| `POST` | `/api/v1/jobs` | Tải lên tệp và tạo tác vụ xử lý |
-| `GET` | `/api/v1/jobs/{job_id}` | Xem trạng thái tác vụ |
-| `GET` | `/api/v1/jobs/{job_id}/transcript` | Lấy transcript (kèm timestamp, speaker) |
-| `PUT` | `/api/v1/jobs/{job_id}/transcript` | Cập nhật transcript sau khi chỉnh sửa |
-| `GET` | `/api/v1/jobs/{job_id}/subtitle?format=srt` | Lấy phụ đề (`srt` / `vtt`) |
-| `POST` | `/api/v1/jobs/{job_id}/summary` | Tạo bản tóm tắt |
-| `POST` | `/api/v1/jobs/{job_id}/minutes` | Tạo biên bản cuộc họp |
-| `GET` | `/api/v1/jobs/{job_id}/export?type=docx` | Xuất kết quả |
+| Đăng nhập, làm mới hoặc kết thúc phiên | POST | `/api/auth/login`, `/api/auth/refresh`, `/api/auth/logout` |
+| Liệt kê hoặc tạo dự án | GET, POST | `/api/projects` |
+| Bắt đầu tải tệp | POST | `/api/uploads/init` |
+| Gửi từng phần của tệp | PATCH | `/api/uploads/{upload_id}` |
+| Hoàn tất tải tệp | POST | `/api/uploads/{upload_id}/complete` |
+| Tạo hoặc liệt kê tác vụ | POST, GET | `/api/projects/{project_id}/jobs` |
+| Đọc trạng thái | GET | `/api/jobs/{job_id}` |
+| Lấy kết quả | GET | `/api/jobs/{job_id}/results` |
+| Hủy hoặc chạy lại | POST | `/api/jobs/{job_id}/cancel`, `/api/jobs/{job_id}/retry` |
+| Xem hoặc thêm mẫu giọng | GET, POST | `/api/projects/{project_id}/voice-profiles` |
+| Đọc biên bản mới nhất | GET | `/api/projects/{project_id}/minutes/latest` |
+| Tạo tệp xuất | POST | `/api/projects/{project_id}/exports` |
+| Tải kết quả xuất | GET | `/api/exports/{export_id}/download` |
+| Tìm kiếm | GET | `/api/search` |
+| Gửi câu hỏi cho trợ lý | POST | `/api/assistant/conversations/{cid}/messages` |
 
-**Ví dụ phản hồi transcript**
+### Ví dụ nhận dạng cuộc họp hai người
+
+Sau khi tải tệp, thay UUID minh họa bằng `media_file_id` của nguồn thuộc dự án. Gửi JSON sau đến `POST /api/projects/{project_id}/jobs` khi chức năng phân biệt giọng đã sẵn sàng.
 
 ```json
 {
-  "job_id": "a1b2c3",
-  "language": "vi",
-  "duration": 1824.5,
-  "segments": [
-    {
-      "start": 12.0,
-      "end": 16.0,
-      "speaker": "Speaker 1",
-      "text": "Hôm nay chúng ta sẽ báo cáo tiến độ dự án."
-    }
-  ]
+  "media_file_id": "00000000-0000-4000-8000-000000000001",
+  "is_diarization_requested": true,
+  "expected_speaker_count": 2,
+  "is_minutes_requested": true
 }
 ```
 
-Tài liệu tương tác đầy đủ có tại `/docs` (Swagger UI) khi chạy backend.
+Nếu chưa biết số người, bỏ trường `expected_speaker_count` để hệ thống ước lượng. Nếu nhập, giá trị hợp lệ là số nguyên từ 1 đến 20. Tác vụ nhận dạng cần ít nhất một trong hai tùy chọn phân biệt người nói hoặc tạo biên bản. Kiểm tra điều kiện sử dụng tài nguyên của tài khoản trước khi gửi.
 
----
+<a id="kiem-thu"></a>
 
-## 🗄️ Thiết kế cơ sở dữ liệu
+## 5. Kiểm thử và xử lý sự cố
 
-```text
-users               jobs                    segments
-─────               ────                    ────────
-id (PK)             id (PK)                 id (PK)
-email               user_id (FK)            job_id (FK)
-password_hash       filename                start_time
-created_at          duration                end_time
-                    status                  speaker
-                    model_used              text
-                    created_at              confidence
+**Frontend** · Chạy trong `frontend/` sau `npm ci`.
 
-results
-───────
-id (PK)
-job_id (FK)
-type            -- summary | minutes | subtitle
-content (JSON)
-created_at
+```powershell
+npm run typecheck
+npm test
+npm run build
 ```
 
----
+**Backend** · Chạy trong `backend/` với môi trường ảo đã cài phụ thuộc worker. Ví dụ dưới đây chỉ kiểm tra nhóm phân biệt người nói.
 
-## 📊 Đánh giá hệ thống
-
-### Tiêu chí
-
-| Tiêu chí | Ý nghĩa |
-|---|---|
-| **WER** (Word Error Rate) | Tỷ lệ lỗi theo từ: `(S + D + I) / N` |
-| **CER** (Character Error Rate) | Tỷ lệ lỗi theo ký tự, phù hợp để đánh giá lỗi dấu/thanh điệu |
-| **RTF** (Real-Time Factor) | Thời gian xử lý / thời lượng âm thanh |
-| **DER** (Diarization Error Rate) | Độ chính xác phân tách người nói |
-| **Khả năng chịu nhiễu** | Kiểm thử trên dữ liệu có nhiễu nền |
-| **Giọng vùng miền** | Kiểm thử giọng Bắc, Trung, Nam |
-| **ROUGE / đánh giá thủ công** | Chất lượng tóm tắt và biên bản |
-
-### Phương pháp
-
-- So sánh nhiều mô hình: Whisper (base / small / medium / large-v3), faster-whisper, **PhoWhisper**.
-- Đánh giá trên các bộ dữ liệu tiếng Việt công khai (VIVOS, Common Voice tiếng Việt, FPT Open Speech Dataset...) và **bộ dữ liệu tự thu thập** (cuộc họp, bài giảng).
-- Chạy đánh giá bằng script:
-
-```bash
-python evaluation/run_eval.py --model vinai/PhoWhisper-medium --dataset evaluation/datasets/vivos
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -q tests/test_diarization.py
 ```
 
----
+Một số kiểm thử cần cơ sở dữ liệu thử riêng qua `TEST_DATABASE_URL`. Không dùng dữ liệu vận hành cho kiểm thử. Nhánh backend còn tham chiếu `app.bootstrap`, `app.services.whisper_process` và `scripts/setup_assistant_light.py` trong bộ kiểm thử nhưng chưa chứa đủ các tệp này. Vì vậy chưa thể chạy trọn bộ chỉ từ nhánh này.
 
-## 📈 Kết quả thực nghiệm
+**Kiểm tra dịch vụ** · Dùng khi API đang chạy trên cổng mặc định.
 
-> 🚧 Bảng dưới đây sẽ được cập nhật sau khi hoàn thành thực nghiệm.
+```powershell
+Invoke-RestMethod http://localhost:8000/api/health
+Invoke-RestMethod http://localhost:8000/api/health/database
+Invoke-RestMethod http://localhost:8000/api/system/capabilities
+```
 
-**So sánh mô hình Speech-to-Text**
-
-| Mô hình | WER (%) | CER (%) | RTF | Ghi chú |
-|---|---|---|---|---|
-| Whisper base | – | – | – | |
-| Whisper small | – | – | – | |
-| Whisper large-v3 | – | – | – | |
-| faster-whisper | – | – | – | |
-| PhoWhisper-medium | – | – | – | |
-
-**Ảnh hưởng của nhiễu và giọng vùng miền**
-
-| Điều kiện | WER (%) |
+| Hiện tượng | Kiểm tra trước |
 |---|---|
-| Môi trường yên tĩnh | – |
-| Có nhiễu nền | – |
-| Giọng miền Bắc | – |
-| Giọng miền Trung | – |
-| Giọng miền Nam | – |
+| Web mở được nhưng đăng nhập lỗi | Kiểm tra API cổng 8000, proxy Vite, origin và tài khoản trong đúng môi trường. |
+| API hoạt động nhưng không đọc được dự án | Kiểm tra kết nối PostgreSQL, lược đồ, tổ chức và quyền thành viên. |
+| Đăng ký hoặc quên mật khẩu báo 404 | Đối chiếu API OTP giữa hai nhánh trước khi kiểm tra SMTP. |
+| Tác vụ chờ quá lâu | Kiểm tra Redis, worker và khả năng truy cập cùng kho tệp. Với Compose, chạy `docker compose logs --tail 100 api worker`. |
+| Tạo tác vụ báo 409 hoặc 422 | Kiểm tra tác vụ đang chạy trên cùng nguồn, loại tệp, số người và tùy chọn xử lý. |
+| Có bản ghi nhưng không thấy tên người nói | Kiểm tra tùy chọn phân giọng, trạng thái mẫu và dự án chứa mẫu. Giọng không khớp có thể giữ nhãn ẩn danh. |
 
-**Speaker Diarization**
+## 6. Dữ liệu và quyền riêng tư
 
-| Số người nói | DER (%) |
-|---|---|
-| 2 người | – |
-| 3–4 người | – |
-| 5+ người | – |
+- Dùng bản thu có sự đồng ý của người tham gia. Kiểm tra nhà cung cấp được chọn trước khi gửi âm thanh tới Colab hoặc Deepgram.
+- Chỉ đăng ký mẫu giọng khi được cho phép. Không dùng kết quả so khớp giọng để xác thực danh tính người đăng nhập.
+- Khi báo lỗi, che token, thông tin thanh toán, email và nội dung nhạy cảm trong log hoặc ảnh chụp. Không commit `.env`, bản sao cấu hình, tệp người dùng hay trọng số mô hình.
+- Thử thanh toán trong môi trường thử nghiệm trước khi cấu hình giao dịch thật.
 
----
+<a id="dong-gop"></a>
 
-## 🖼️ Giao diện
+## 7. Đóng góp
 
-> 🚧 Ảnh chụp màn hình sẽ được bổ sung.
-
-| Trang tải lên | Trang kết quả | Chỉnh sửa transcript |
-|---|---|---|
-| `docs/images/upload.png` | `docs/images/result.png` | `docs/images/editor.png` |
-
-**Video demo:** *(thêm liên kết)*
-
----
-
-## 🗺️ Lộ trình phát triển
-
-- [x] Xác định phạm vi, thiết kế kiến trúc
-- [ ] **Giai đoạn 1 – Nền tảng:** FFmpeg, VAD, Speech-to-Text cơ bản, API upload
-- [ ] **Giai đoạn 2 – Transcript:** timestamp, speaker diarization, lưu cơ sở dữ liệu
-- [ ] **Giai đoạn 3 – Nội dung:** sinh phụ đề, tóm tắt, biên bản cuộc họp
-- [ ] **Giai đoạn 4 – Giao diện:** web upload, xem/chỉnh sửa transcript, export
-- [ ] **Giai đoạn 5 – Đánh giá:** WER/CER/DER, so sánh mô hình, tối ưu
-- [ ] **Giai đoạn 6 – Triển khai:** Docker, kiểm thử, viết báo cáo, demo
-
----
-
-## ⚠️ Hạn chế và hướng mở rộng
-
-**Hạn chế hiện tại**
-
-- Độ chính xác giảm khi âm thanh nhiễu, nhiều người nói chồng lấn.
-- Mô hình lớn yêu cầu GPU để đạt tốc độ chấp nhận được.
-- Chất lượng tóm tắt/biên bản phụ thuộc vào chất lượng transcript.
-
-**Hướng mở rộng**
-
-- Nhận dạng tiếng nói thời gian thực (streaming).
-- Fine-tune mô hình trên dữ liệu tiếng Việt chuyên ngành (y tế, pháp lý, giáo dục).
-- Hỗ trợ đa ngôn ngữ và dịch phụ đề.
-- Tích hợp Zoom / Google Meet / Microsoft Teams.
-- Tìm kiếm ngữ nghĩa trong kho transcript.
-- Hỗ trợ ứng dụng di động.
-
----
-
-## 👨‍💻 Thành viên thực hiện
-
-| Họ và tên | MSSV | Vai trò |
-|---|---|---|
-| … | … | … |
-
-**Giảng viên hướng dẫn:** …
-**Học phần:** …
-**Năm học:** …
-
----
-
-## 📚 Tài liệu tham khảo
-
-1. Radford et al., *Robust Speech Recognition via Large-Scale Weak Supervision* (Whisper), OpenAI, 2022.
-2. Le et al., *PhoWhisper: Automatic Speech Recognition for Vietnamese*, VinAI.
-3. Bredin et al., *pyannote.audio: neural building blocks for speaker diarization*, ICASSP 2020.
-4. Luong & Vu, *A non-expert Kaldi recipe for Vietnamese Speech Recognition System* (VIVOS).
-5. Tài liệu FastAPI, FFmpeg, HuggingFace Transformers.
-
----
-
-## 📄 Giấy phép
-
-Dự án được thực hiện với mục đích **nghiên cứu và học tập**. Phát hành theo giấy phép [MIT](LICENSE).
-
-> **Lưu ý:** các mô hình và bộ dữ liệu bên thứ ba (Whisper, PhoWhisper, pyannote, VIVOS...) tuân theo giấy phép riêng của từng dự án.
-
----
-
-<div align="center">
-
-**Speech Processing System** — *Vietnamese Speech-to-Text, Automatic Subtitle and Content Processing System*
-
-⭐ Nếu thấy dự án hữu ích, hãy để lại một star!
-
-</div>
+Đọc [quy ước Git của nhóm](https://github.com/hoango15/Vietnamese-Speech-To-Text/blob/main/git-conventions.md) trước khi tạo nhánh. Mỗi Pull Request nên mô tả mục tiêu, phạm vi thay đổi, cách kiểm tra và ảnh hưởng đến API hoặc dữ liệu. Với thay đổi liên quan cả giao diện và máy chủ, ghi rõ hai phiên bản tương thích và thứ tự triển khai.
