@@ -174,7 +174,7 @@ it("blocks mismatched registration passwords before contacting the API", async (
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/auth/refresh"]);
 });
 
-it("requires email verification before completing registration and returning to login", async () => {
+it("requires email verification before completing registration and signing in", async () => {
   await renderApp();
   await click("Đăng ký");
   await fill('[name="full_name"]', session.user.full_name);
@@ -183,31 +183,22 @@ it("requires email verification before completing registration and returning to 
   const passwords = host.querySelectorAll<HTMLInputElement>('input[type="password"]');
   await fill('label:last-of-type input', "TestPassword123");
   expect(passwords).toHaveLength(2);
-  fetchMock.mockResolvedValueOnce(Response.json({
-    challenge_id: "register-challenge", expires_in: 600, resend_after: 60,
-    message: "Yêu cầu mã đã được tiếp nhận.",
-  }, { status: 202 }));
+  fetchMock.mockResolvedValueOnce(Response.json({ok: true}, {status: 202}));
   await submit();
-  const [, options] = fetchMock.mock.calls.at(-1)! as unknown as [string, RequestInit];
-  expect(fetchMock.mock.calls.at(-1)?.[0]).toBe("/api/auth/register");
+  const [url, options] = fetchMock.mock.calls.at(-1)! as unknown as [string, RequestInit];
+  expect(url).toBe("/api/auth/register/otp");
   expect(options.method).toBe("POST");
-  expect(options.credentials).toBe("include");
-  expect(JSON.parse(options.body as string)).toEqual({
-    full_name: session.user.full_name,
-    email: session.user.email,
-    password: "TestPassword123",
-  });
-  expect(host.textContent).not.toContain("Đăng ký thành công.");
-  expect(host.querySelector('input[type="password"]')).toBeNull();
-  await fill('input[autocomplete="one-time-code"]', "012345");
-  fetchMock.mockResolvedValueOnce(Response.json({ user_id: session.user.user_id }, { status: 201 }));
+  expect(JSON.parse(options.body as string)).toEqual({ email: session.user.email });
+  expect(host.querySelector('[autocomplete="one-time-code"]')).not.toBeNull();
+  await fill('[autocomplete="one-time-code"]', "012345");
+  fetchMock.mockResolvedValueOnce(Response.json(session.user, {status: 201}))
+    .mockResolvedValueOnce(Response.json(session));
   await submit();
-  const [verifyUrl, verifyOptions] = fetchMock.mock.calls.at(-1)! as unknown as [string, RequestInit];
-  expect(verifyUrl).toBe("/api/auth/register/verify");
-  expect(JSON.parse(verifyOptions.body as string)).toEqual({ challenge_id: "register-challenge", code: "012345" });
-  expect(host.textContent).toContain("Đăng ký thành công.");
-  expect(host.querySelector("h2")?.textContent).toBe("Chào mừng trở lại");
-  expect(host.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe("");
+  const [, verify] = fetchMock.mock.calls.find(([url]) => url === "/api/auth/register")! as unknown as [string, RequestInit];
+  expect(JSON.parse(verify.body as string)).toEqual({
+    email: session.user.email, full_name: session.user.full_name, password: "TestPassword123", otp: "012345",
+  });
+  expect(fetchMock.mock.calls.some(([url]) => url === "/api/auth/login")).toBe(true);
 });
 
 it("locks registration fields until the pending request completes", async () => {

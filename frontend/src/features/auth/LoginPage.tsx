@@ -1,26 +1,29 @@
+import "./otp.css";
+import { OtpInput } from "./OtpInput";
+import { PasswordRecovery } from "./PasswordRecovery";
+import { PasswordInput } from "../../shared/ui/PasswordInput";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { AudioLines, ChevronRight, FileText, ShieldCheck, Subtitles } from "lucide-react";
 import { api } from "../../shared/api/client";
-import type { Session } from "../../shared/types";
+import type { Session, User } from "../../shared/types";
 import { useAction } from "../../shared/hooks/useAction";
 import { useAuth } from "./AuthProvider";
 
-type Step = "login" | "register" | "register-code" | "forgot" | "forgot-code" | "reset";
-type Challenge = { challenge_id: string; expires_in: number; resend_after: number; message: string };
-const forgotMessage = "Nếu email này có tài khoản đang hoạt động, bạn sẽ nhận được mã đặt lại mật khẩu.";
+type Step = "login" | "register";
 
 export function LoginPage() {
   const [step, setStep] = useState<Step>("login"),
+    [sentTo, setSentTo] = useState(""),
+    [verifying, setVerifying] = useState(false),
+    [fullName, setFullName] = useState(""),
+    [otp, setOtp] = useState(""),
+    [seconds, setSeconds] = useState(0),
+    [recover, setRecover] = useState(false),
     [success, setSuccess] = useState(""),
     [email, setEmail] = useState(""),
     [password, setPassword] = useState(""),
     [confirm, setConfirm] = useState(""),
-    [code, setCode] = useState(""),
-    [challenge, setChallenge] = useState<Challenge | null>(null),
-    [resetToken, setResetToken] = useState(""),
-    [resendAt, setResendAt] = useState(0),
-    [resendAfter, setResendAfter] = useState(0),
     [validation, setValidation] = useState("");
   const { user, sessionEnded } = useAuth(),
     { run, busy } = useAction(),
@@ -32,115 +35,65 @@ export function LoginPage() {
       ? from
       : "/";
   const register = step === "register";
-  const otp = step === "register-code" || step === "forgot-code";
-  const newPassword = register || step === "reset";
   useEffect(() => {
-    if (!resendAt || !otp) return;
-    const timer = window.setInterval(() => {
-      setResendAfter(Math.max(0, Math.ceil((resendAt - Date.now()) / 1000)));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [resendAt, otp]);
+    if (!seconds) return;
+    const timer = window.setTimeout(() => setSeconds(seconds - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [seconds]);
+
   if (user) return <Navigate to={destination} replace />;
 
   function switchStep(next: Step) {
     setStep(next);
+    setSentTo("");
+    setVerifying(false);
+    setFullName("");
+    setOtp("");
+    setSeconds(0);
     setValidation("");
     setSuccess("");
     setEmail("");
     setPassword("");
     setConfirm("");
-    setCode("");
-    setChallenge(null);
-    setResetToken("");
-    setResendAt(0);
-    setResendAfter(0);
   }
 
-  function acceptChallenge(value: Challenge) {
-    if (!value || typeof value.challenge_id !== "string" || !value.challenge_id.trim()
-      || typeof value.message !== "string"
-      || !Number.isInteger(value.expires_in) || value.expires_in <= 0
-      || !Number.isInteger(value.resend_after) || value.resend_after < 0) {
-      throw new Error("Máy chủ chưa hỗ trợ phản hồi OTP hợp lệ. Vui lòng liên hệ quản trị viên.");
-    }
-    setChallenge(value);
-    setResendAt(Date.now() + value.resend_after * 1000);
-    setResendAfter(value.resend_after);
-    setPassword("");
-    setConfirm("");
-    setCode("");
-    setResetToken("");
-  }
-
-  async function resend() {
-    if (!challenge || resendAfter > 0) return;
-    await run(async () => {
-      const value = await api.request<Challenge>(
-        step === "register-code" ? "/auth/register/resend" : "/auth/forgot-password",
-        { method: "POST", body: step === "register-code" ? { challenge_id: challenge.challenge_id } : { email } },
-      );
-      acceptChallenge(value);
-    });
+  async function sendCode() {
+    const result = await api.request<{ ok: boolean }>("/auth/register/otp", { method: "POST", body: { email } });
+    if (result?.ok !== true) throw new Error("Không thể xác nhận yêu cầu gửi OTP.");
+    setSentTo(email);
+    setVerifying(true);
+    setOtp("");
+    setSeconds(60);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setValidation("");
-    const form = new FormData(event.currentTarget);
-    if (newPassword && password !== confirm) {
+    if (busy) return;
+    if (register && password !== confirm) {
       setValidation("Mật khẩu xác nhận chưa khớp.");
       return;
     }
     await run(async () => {
       if (register) {
-        const value = await api.request<Challenge>("/auth/register", {
-          method: "POST",
-          body: {
-            full_name: form.get("full_name"),
-            email,
-            password,
-          },
-        });
-        acceptChallenge(value);
-        setStep("register-code");
-      } else if (step === "forgot") {
-        const value = await api.request<Challenge>("/auth/forgot-password", { method: "POST", body: { email } });
-        acceptChallenge(value);
-        setStep("forgot-code");
-      } else if (otp && challenge) {
-        const body = { challenge_id: challenge.challenge_id, code };
-        if (step === "register-code") {
-          await api.request("/auth/register/verify", { method: "POST", body });
-          switchStep("login");
-          setSuccess("Đăng ký thành công. Đăng nhập để tạo dự án cá nhân của bạn.");
-        } else {
-          const proof = await api.request<{ reset_token: string; expires_in: number }>(
-            "/auth/forgot-password/verify", { method: "POST", body },
-          );
-          if (!proof || typeof proof.reset_token !== "string" || !proof.reset_token.trim()
-            || !Number.isInteger(proof.expires_in) || proof.expires_in <= 0) {
-            throw new Error("Không thể xác nhận quyền đặt lại mật khẩu. Vui lòng thử lại mã xác nhận.");
-          }
-          setResetToken(proof.reset_token);
-          setCode("");
-          setStep("reset");
+        if (!verifying) {
+          if (sentTo === email && seconds > 0) return setVerifying(true);
+          return sendCode();
         }
-      } else if (step === "reset" && challenge && resetToken) {
-        await api.request("/auth/reset-password", { method: "POST", body: {
-          challenge_id: challenge.challenge_id, reset_token: resetToken, new_password: password,
-        } });
-        api.setSession(null);
-        switchStep("login");
-        setSuccess("Đặt lại mật khẩu thành công. Đăng nhập bằng mật khẩu mới của bạn.");
-      } else if (step === "login") {
-        const session = await api.request<Session>("/auth/login", {
+        await api.request<User>("/auth/register", {
           method: "POST",
-          body: { email, password },
+          body: { full_name: fullName, email, password, otp },
         });
-        api.setSession(session);
-        navigate(destination, { replace: true });
+        switchStep("login");
+        setEmail(email);
+        setSuccess("Đăng ký thành công. Đăng nhập để tạo dự án cá nhân của bạn.");
       }
+      const session = await api.request<Session>("/auth/login", {
+        method: "POST",
+        body: { email, password },
+      });
+      api.setSession(session);
+      navigate(destination, { replace: true });
     });
   }
   return (
@@ -155,7 +108,7 @@ export function LoginPage() {
         <div className="auth-story-content">
           <span className="eyebrow">LẮNG NGHE NHỮNG ĐIỀU QUAN TRỌNG</span>
           <h1>
-            Biến mọi lời nói
+            Biến mọi lời nói{" "}
             <br />
             thành giá trị.
           </h1>
@@ -188,17 +141,42 @@ export function LoginPage() {
         <small>Thanh Âm · Từ âm thanh đến tri thức</small>
       </div>
       <div className="auth-form-side">
-        <form key={step} className="auth-form" onSubmit={submit}>
+        {recover ? <PasswordRecovery initialEmail={email} onBack={(address, done) => {
+          switchStep("login");
+          setEmail(address);
+          setRecover(false);
+          if (done) setSuccess("Đã đặt lại mật khẩu. Hãy đăng nhập bằng mật khẩu mới.");
+        }} /> : verifying ? (
+          <form key="verify" className="auth-form recovery-form" onSubmit={submit}>
+            <div className="recovery-step">
+              <span className="recovery-icon"><ShieldCheck size={24} /></span>
+              <span>Bước 2 / 2</span>
+            </div>
+            <h2>Xác nhận đăng ký</h2>
+            <p role="status">Nhập mã 6 chữ số vừa gửi đến email của bạn. Nếu chưa thấy thư, hãy kiểm tra thư rác.</p>
+            <div className="recovery-recipient">
+              <bdi>{email}</bdi>
+              <button type="button" className="text-button" disabled={busy}
+                onClick={() => { setVerifying(false); setOtp(""); }}>Sửa thông tin</button>
+            </div>
+            <OtpInput otp={otp} setOtp={setOtp} busy={busy} />
+            <div className="recovery-actions">
+              <button type="button" className="text-button" disabled={busy || seconds > 0}
+                onClick={() => run(sendCode)}>
+                {seconds ? "Gửi lại sau " + seconds + " giây" : "Gửi lại mã"}
+              </button>
+            </div>
+            <button type="submit" className="button auth-submit" disabled={busy || otp.length !== 6}>
+              {busy ? "Đang xử lý…" : "Xác nhận và đăng ký"} <ChevronRight size={18} />
+            </button>
+            <button type="button" className="text-button recovery-back" disabled={busy}
+              onClick={() => switchStep("login")}>Quay lại đăng nhập</button>
+          </form>
+        ) : <form key={step} className="auth-form" onSubmit={submit}>
           <span className="eyebrow">BẮT ĐẦU KẾT NỐI</span>
-          <h2>{register ? "Tạo tài khoản" : otp ? "Xác nhận email" : step === "forgot" ? "Quên mật khẩu" : step === "reset" ? "Đặt mật khẩu mới" : "Chào mừng trở lại"}</h2>
+          <h2>{register ? "Tạo tài khoản" : "Chào mừng trở lại"}</h2>
           <p>
-            {otp
-              ? `Nhập mã 6 chữ số cho ${email}. Mã có hiệu lực trong ${Math.ceil((challenge?.expires_in ?? 600) / 60)} phút.`
-              : step === "forgot"
-              ? "Nhập email để yêu cầu mã đặt lại mật khẩu."
-              : step === "reset"
-              ? "Email đã được xác nhận. Chọn mật khẩu mới của bạn."
-              : register
+            {register
               ? "Đăng ký để tham gia không gian làm việc."
               : "Đăng nhập để tiếp tục công việc của bạn."}
           </p>
@@ -208,8 +186,6 @@ export function LoginPage() {
             </div>
           )}
           {success && <div className="success-box" role="status">{success}</div>}
-          {step === "forgot-code" && <div className="notice-inline" role="status">{forgotMessage}</div>}
-          {step === "register-code" && challenge?.message && <div className="notice-inline" role="status">{challenge.message}</div>}
           {validation && (
             <div role="alert" className="error-box">
               {validation}
@@ -220,6 +196,8 @@ export function LoginPage() {
               Họ và tên
               <input
                 name="full_name"
+                value={fullName}
+                onChange={event => setFullName(event.target.value)}
                 autoComplete="name"
                 disabled={busy}
                 required
@@ -228,7 +206,7 @@ export function LoginPage() {
               />
             </label>
           )}
-          {!otp && step !== "reset" && <label>
+          <label>
             Email
             <input
               name="email"
@@ -240,75 +218,58 @@ export function LoginPage() {
               required
               placeholder="ban@congty.vn"
             />
-          </label>}
-          {otp && <label>
-            Mã xác nhận
-            <input
-              name="code"
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
-              pattern="[0-9]{6}"
-              minLength={6}
-              maxLength={6}
-              required
-              disabled={busy}
-              placeholder="000000"
-            />
-          </label>}
-          {(step === "login" || newPassword) && <label>
-            {step === "reset" ? "Mật khẩu mới" : "Mật khẩu"}
-            <input
-              type="password"
-              autoComplete={newPassword ? "new-password" : "current-password"}
-              disabled={busy}
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              minLength={newPassword ? 10 : 1}
-              pattern={
-                newPassword ? "(?=.*[A-Za-z])(?=.*[0-9]).{10,128}" : undefined
-              }
-              title={
-                newPassword
-                  ? "Mật khẩu dài 10–128 ký tự, gồm ít nhất một chữ A–Z và một chữ số."
-                  : undefined
-              }
-              maxLength={128}
-              required
-              placeholder={
-                newPassword
-                  ? "10–128 ký tự, có chữ và số"
-                  : "Nhập mật khẩu của bạn"
-              }
-            />
-          </label>}
-          {newPassword && (
+          </label>
+          <div className="auth-password">
+            <div className="auth-password-heading">
+              <label htmlFor="auth-password">Mật khẩu</label>
+              {!register && <button type="button" className="text-button forgot-link" disabled={busy}
+                onClick={() => { setPassword(""); setRecover(true); }}>Quên mật khẩu?</button>}
+            </div>
+              <PasswordInput
+                id="auth-password"
+                key={step}
+                fieldLabel="mật khẩu"
+                autoComplete={register ? "new-password" : "current-password"}
+                disabled={busy}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                minLength={register ? 10 : 1}
+                pattern={
+                  register ? "(?=.*[A-Za-z])(?=.*[0-9]).{10,128}" : undefined
+                }
+                title={
+                  register
+                    ? "Mật khẩu dài 10–128 ký tự, gồm ít nhất một chữ A–Z và một chữ số."
+                    : undefined
+                }
+                maxLength={128}
+                required
+                placeholder={
+                  register
+                    ? "10–128 ký tự, có chữ và số"
+                    : "Nhập mật khẩu của bạn"
+                }
+              />
+          </div>
+          {register && (
             <label>
               Xác nhận mật khẩu
-              <input
-                type="password"
-                autoComplete="new-password"
-                disabled={busy}
-                value={confirm}
-                onChange={(event) => setConfirm(event.target.value)}
-                required
-                minLength={10}
-                maxLength={128}
-              />
+                <PasswordInput
+                  fieldLabel="mật khẩu xác nhận"
+                  autoComplete="new-password"
+                  disabled={busy}
+                  value={confirm}
+                  onChange={(event) => setConfirm(event.target.value)}
+                  required
+                  minLength={10}
+                  maxLength={128}
+                />
             </label>
           )}
           <button className="button auth-submit" disabled={busy}>
-            {busy ? "Đang xử lý…" : register ? "Tạo tài khoản" : otp ? "Xác nhận mã" : step === "forgot" ? "Gửi mã xác nhận" : step === "reset" ? "Đặt lại mật khẩu" : "Đăng nhập"}
+            {busy ? "Đang xử lý…" : register ? (sentTo === email && seconds > 0 ? "Nhập mã OTP" : "Gửi mã OTP") : "Đăng nhập"}
             <ChevronRight size={18} />
           </button>
-          {otp && <div className="auth-switch">
-            <button type="button" disabled={busy || resendAfter > 0} onClick={resend}>
-              {resendAfter > 0 ? `Gửi lại mã sau ${resendAfter} giây` : "Gửi lại mã"}
-            </button>
-            {step === "register-code" && <> · <button type="button" disabled={busy} onClick={() => switchStep("register")}>Sửa thông tin đăng ký</button></>}
-          </div>}
           <div className="auth-switch">
             {step === "login" ? "Chưa có tài khoản?" : "Đã có tài khoản?"}{" "}
             <button
@@ -319,14 +280,11 @@ export function LoginPage() {
               {step === "login" ? "Đăng ký" : "Đăng nhập"}
             </button>
           </div>
-          {step === "login" && <div className="auth-switch">
-            <button type="button" disabled={busy} onClick={() => switchStep("forgot")}>Quên mật khẩu?</button>
-          </div>}
           <div className="auth-security">
             <ShieldCheck size={16} />
             Dữ liệu của bạn được bảo vệ theo quyền truy cập.
           </div>
-        </form>
+        </form>}
       </div>
     </div>
   );

@@ -9,10 +9,6 @@ import { LoginPage } from "./LoginPage";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
-const challenge = {
-  challenge_id: "challenge-1", expires_in: 600, resend_after: 60,
-  message: "Yêu cầu mã đã được tiếp nhận.",
-};
 const user = {
   user_id: "user-1", full_name: "Nguyễn Văn An", email: "an@example.test",
   user_role_code: "MEMBER", is_active: true, created_at: "2026-11-20T00:00:00Z",
@@ -81,171 +77,91 @@ function request(index: number) {
   return { path, method: options.method, body: JSON.parse(options.body as string) };
 }
 
-async function register() {
+async function fillRegistration() {
   await click("Đăng ký");
   await fill('[name="full_name"]', user.full_name);
   await fill('[name="email"]', user.email);
   await fill('input[type="password"]', "TestPassword123");
   await fill('label:last-of-type input', "TestPassword123");
-  fetchMock.mockResolvedValueOnce(Response.json(challenge, { status: 202 }));
-  await submit();
 }
 
-async function forgot() {
-  await click("Quên mật khẩu?");
-  await fill('[name="email"]', user.email);
-  fetchMock.mockResolvedValueOnce(Response.json(challenge, { status: 202 }));
-  await submit();
-}
-
-it("requires registration OTP, preserves leading zeros and returns to login only after verification", async () => {
+it("signs in after registration only after verifying the email code", async () => {
   await mount();
-  await register();
-  expect(request(0)).toEqual({ path: "/api/auth/register", method: "POST", body: {
-    full_name: user.full_name, email: user.email, password: "TestPassword123",
+  await fillRegistration();
+  fetchMock.mockResolvedValueOnce(Response.json({ok:true}, {status:202}));
+  await submit();
+  expect(request(0)).toEqual({path:"/api/auth/register/otp",method:"POST",body:{email:user.email}});
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await fill('[autocomplete="one-time-code"]', "012345");
+  fetchMock
+    .mockResolvedValueOnce(Response.json(user, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ access_token: "login-token", user }));
+  await submit();
+  expect(host.textContent).toBe("Protected destination");
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(request(1)).toEqual({ path: "/api/auth/register", method: "POST", body: {
+    otp: "012345", full_name: user.full_name, email: user.email, password: "TestPassword123",
   } });
-  const otp = host.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]');
-  expect(otp).not.toBeNull();
-  expect(otp?.type).toBe("text");
-  expect(otp?.inputMode).toBe("numeric");
-  expect(host.querySelector('input[type="password"]')).toBeNull();
-  expect(host.textContent).toContain(user.email);
-  expect(host.querySelector(".success-box")).toBeNull();
-  await fill('input[autocomplete="one-time-code"]', "012345");
-  fetchMock.mockResolvedValueOnce(Response.json(user, { status: 201 }));
-  await submit();
-  expect(request(1)).toEqual({ path: "/api/auth/register/verify", method: "POST",
-    body: { challenge_id: "challenge-1", code: "012345" } });
-  expect(host.querySelector('input[autocomplete="current-password"]')).not.toBeNull();
-  expect(host.querySelector(".success-box")?.textContent).toContain("Đăng ký thành công");
-  expect(host.textContent).not.toContain("Protected destination");
+  expect(request(2)).toEqual({ path: "/api/auth/login", method: "POST",
+    body: { email: user.email, password: "TestPassword123" } });
 });
 
-it("keeps registration and password values when SMTP is unavailable", async () => {
+it("allows retrying sign-in when automatic sign-in fails after registration", async () => {
   await mount();
-  await click("Đăng ký");
-  await fill('[name="full_name"]', user.full_name);
-  await fill('[name="email"]', user.email);
-  await fill('input[type="password"]', "TestPassword123");
-  await fill('label:last-of-type input', "TestPassword123");
-  fetchMock.mockResolvedValueOnce(Response.json({ detail: "SMTP chưa được cấu hình." }, { status: 503 }));
+  await fillRegistration();
+  fetchMock.mockResolvedValueOnce(Response.json({ok:true}, {status:202}));
   await submit();
-  expect(host.querySelector('[name="full_name"]')).not.toBeNull();
-  expect(host.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe("TestPassword123");
-  expect(host.querySelector('[autocomplete="one-time-code"]')).toBeNull();
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("SMTP");
-});
-
-it.each(["register", "forgot"])("keeps %s OTP editable after invalid verification", async (flow) => {
-  await mount();
-  await (flow === "register" ? register() : forgot());
-  await fill('[autocomplete="one-time-code"]', "000001");
-  fetchMock.mockResolvedValueOnce(Response.json({ detail: "Mã không hợp lệ hoặc đã hết hạn." }, { status: 400 }));
-  await submit();
-  expect(host.querySelector<HTMLInputElement>('[autocomplete="one-time-code"]')?.value).toBe("000001");
-  expect(host.querySelector('input[type="password"]')).toBeNull();
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Mã không hợp lệ");
-});
-
-it.each(["register", "forgot"])("enforces %s resend cooldown and uses the latest challenge", async (flow) => {
-  vi.useFakeTimers();
-  await mount();
-  await (flow === "register" ? register() : forgot());
-  expect(button("Gửi lại").disabled).toBe(true);
-  await act(() => vi.advanceTimersByTime(59_000));
-  expect(button("Gửi lại").disabled).toBe(true);
-  await act(() => vi.advanceTimersByTime(1_000));
-  expect(button("Gửi lại").disabled).toBe(false);
-  await fill('[autocomplete="one-time-code"]', "123456");
-  fetchMock.mockResolvedValueOnce(Response.json({ ...challenge, challenge_id: "challenge-2" }, { status: 202 }));
-  await click("Gửi lại");
-  expect(request(1)).toEqual({
-    path: flow === "register" ? "/api/auth/register/resend" : "/api/auth/forgot-password", method: "POST",
-    body: flow === "register" ? { challenge_id: "challenge-1" } : { email: user.email },
-  });
-  expect(button("Gửi lại").disabled).toBe(true);
-  expect(host.querySelector<HTMLInputElement>('[autocomplete="one-time-code"]')?.value).toBe("");
+  expect(request(0)).toEqual({path:"/api/auth/register/otp",method:"POST",body:{email:user.email}});
+  expect(fetchMock).toHaveBeenCalledTimes(1);
   await fill('[autocomplete="one-time-code"]', "012345");
-  fetchMock.mockResolvedValueOnce(Response.json({ detail: "Mã không hợp lệ." }, { status: 400 }));
-  await submit();
-  expect(request(2).body).toEqual({ challenge_id: "challenge-2", code: "012345" });
-});
-
-it("opens new passwords only after server OTP proof, validates confirmation and resets without a session", async () => {
-  await mount();
-  await forgot();
-  expect(request(0)).toEqual({ path: "/api/auth/forgot-password", method: "POST", body: { email: user.email } });
-  expect(host.textContent).toContain("Nếu email này có tài khoản đang hoạt động, bạn sẽ nhận được mã đặt lại mật khẩu.");
-  expect(host.querySelector('input[type="password"]')).toBeNull();
-  await fill('[autocomplete="one-time-code"]', "012345");
-  fetchMock.mockResolvedValueOnce(Response.json({ reset_token: "memory-only-proof", expires_in: 600 }));
-  await submit();
-  expect(request(1)).toEqual({ path: "/api/auth/forgot-password/verify", method: "POST",
-    body: { challenge_id: "challenge-1", code: "012345" } });
-  expect(host.querySelectorAll('input[type="password"]')).toHaveLength(2);
-  expect(host.querySelector('[autocomplete="one-time-code"]')).toBeNull();
-  await fill('input[type="password"]', "NewPassword123");
-  await fill('label:last-of-type input', "OtherPassword123");
-  await submit();
-  expect(fetchMock).toHaveBeenCalledTimes(2);
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("chưa khớp");
-  await fill('label:last-of-type input', "NewPassword123");
-  fetchMock.mockResolvedValueOnce(Response.json({ detail: "Quyền đặt lại đã hết hạn." }, { status: 400 }));
-  await submit();
-  expect(host.querySelectorAll('input[type="password"]')).toHaveLength(2);
-  fetchMock.mockResolvedValueOnce(Response.json({ ok: true }));
-  await submit();
-  expect(request(3)).toEqual({ path: "/api/auth/reset-password", method: "POST", body: {
-    challenge_id: "challenge-1", reset_token: "memory-only-proof", new_password: "NewPassword123",
-  } });
-  expect(host.querySelector<HTMLInputElement>('[autocomplete="current-password"]')?.value).toBe("");
-  expect(host.querySelector(".success-box")?.textContent).toContain("Đặt lại mật khẩu thành công");
-  expect(host.textContent).not.toContain("Protected destination");
-  expect(localStorage.length).toBe(0);
-  expect(sessionStorage.length).toBe(0);
-});
-
-it("clears passwords and reset proof when switching flows", async () => {
-  await mount();
-  await forgot();
-  await fill('[autocomplete="one-time-code"]', "012345");
-  fetchMock.mockResolvedValueOnce(Response.json({ reset_token: "old-proof", expires_in: 600 }));
-  await submit();
-  await fill('input[type="password"]', "NewPassword123");
-  await click("Đăng nhập");
-  expect(host.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe("");
-  await forgot();
-  expect(host.querySelector('input[type="password"]')).toBeNull();
-  expect(host.querySelector<HTMLInputElement>('[autocomplete="one-time-code"]')?.value).toBe("");
-});
-
-it("keeps forgot-password email entry when SMTP request fails", async () => {
-  await mount();
-  await click("Quên mật khẩu?");
-  await fill('[name="email"]', user.email);
-  fetchMock.mockResolvedValueOnce(Response.json({ detail: "SMTP chưa được cấu hình." }, { status: 503 }));
+  fetchMock
+    .mockResolvedValueOnce(Response.json(user, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ detail: "Thử lại sau." }, { status: 503 }));
   await submit();
   expect(host.querySelector<HTMLInputElement>('[name="email"]')?.value).toBe(user.email);
-  expect(host.querySelector('[autocomplete="one-time-code"]')).toBeNull();
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("SMTP");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Thử lại sau.");
+  await fill('[autocomplete="current-password"]', "TestPassword123");
+  fetchMock.mockResolvedValueOnce(Response.json({ access_token: "login-token", user }));
+  await submit();
+  expect(request(3).path).toBe("/api/auth/login");
+  expect(host.querySelector("p")?.textContent).toBe("Protected destination");
 });
 
-it.each(["register", "forgot"])("locks %s OTP controls and suppresses duplicate requests", async (flow) => {
+it("keeps registration form values when the email is already in use", async () => {
   await mount();
-  await (flow === "register" ? register() : forgot());
+  await fillRegistration();
+  fetchMock.mockResolvedValueOnce(Response.json({ detail: "Email đã được sử dụng." }, { status: 409 }));
+  await submit();
+  expect(host.querySelector<HTMLInputElement>('[name="full_name"]')?.value).toBe(user.full_name);
+  expect(host.querySelector<HTMLInputElement>('[name="email"]')?.value).toBe(user.email);
+  expect(host.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe("TestPassword123");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Email đã được sử dụng");
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it("requests an OTP, checks confirmation and returns to sign-in after reset", async () => {
+  await mount();
+  await fill('[name="email"]', user.email);
+  await click("Quên mật khẩu");
+  fetchMock.mockResolvedValueOnce(Response.json({ok:true})).mockResolvedValueOnce(Response.json({ok:true}));
+  await submit();
+  expect(request(0)).toEqual({path:"/api/auth/forgot-password",method:"POST",body:{email:user.email}});
+  expect(host.querySelectorAll(".password-eye")).toHaveLength(2);
+  const save = host.querySelector<HTMLButtonElement>(".recovery-form .auth-submit")!;
+  expect(save.disabled).toBe(true);
+  await fill('[autocomplete="one-time-code"]', "01234");
+  expect(save.disabled).toBe(true);
   await fill('[autocomplete="one-time-code"]', "012345");
-  let finish!: (response: Response) => void;
-  fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
-  await act(() => host.querySelector<HTMLFormElement>("form")!.requestSubmit());
-  try {
-    expect(Array.from(host.querySelectorAll<HTMLInputElement | HTMLButtonElement>("form input, form button"))
-      .every(control => control.disabled)).toBe(true);
-    await act(() => host.querySelector<HTMLFormElement>("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-  } finally {
-    await act(async () => finish(Response.json({ detail: "Thử lại sau." }, { status: 503 })));
-  }
-  expect(host.querySelector<HTMLInputElement>('[autocomplete="one-time-code"]')?.disabled).toBe(false);
+  expect(save.disabled).toBe(false);
+  await fill('[name="new_password"]', "NewPassword123");
+  await fill('[name="confirm"]', "WrongPassword123");
+  await submit();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await fill('[name="confirm"]', "NewPassword123");
+  await submit();
+  expect(request(1)).toEqual({path:"/api/auth/reset-password",method:"POST",
+    body:{email:user.email,otp:"012345",new_password:"NewPassword123"}});
+  expect(host.querySelector<HTMLInputElement>('[autocomplete="current-password"]')?.value).toBe("");
 });
 
 it("continues accepting legacy short login passwords", async () => {
@@ -260,37 +176,86 @@ it("continues accepting legacy short login passwords", async () => {
   expect(host.textContent).toBe("Protected destination");
 });
 
-it.each([
-  ["missing proof", {}],
-  ["empty proof", { reset_token: "", expires_in: 600 }],
-  ["expired proof", { reset_token: "old-proof", expires_in: 0 }],
-])("keeps OTP verification active after %s", async (_label, proof) => {
+it("reveals each registration password independently without submitting", async () => {
   await mount();
-  await forgot();
-  await fill('[autocomplete="one-time-code"]', "012345");
-  fetchMock.mockResolvedValueOnce(Response.json(proof));
-  await submit();
-  expect(host.querySelector('[autocomplete="one-time-code"]')).not.toBeNull();
-  expect(host.querySelector('input[type="password"]')).toBeNull();
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("đặt lại mật khẩu");
+  await fillRegistration();
+  const fields = host.querySelectorAll<HTMLInputElement>('[autocomplete="new-password"]');
+  const eyes = host.querySelectorAll<HTMLButtonElement>(".password-eye");
+  await act(() => eyes[0].click());
+  expect(fields[0].type).toBe("text");
+  expect(fields[1].type).toBe("password");
+  await act(() => eyes[1].click());
+  await act(() => eyes[0].click());
+  expect(fields[0].type).toBe("password");
+  expect(fields[1].type).toBe("text");
+  expect(fields[1].value).toBe("TestPassword123");
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it.each([
-  ["legacy immediate registration", user],
-  ["missing challenge id", { expires_in: 600, resend_after: 60, message: "Accepted" }],
-  ["invalid cooldown", { ...challenge, resend_after: -1 }],
-  ["invalid message", { ...challenge, message: {} }],
-])("rejects %s instead of claiming email verification", async (_label, value) => {
+it("hides the password again when switching from login to registration", async () => {
   await mount();
+  await fill('[autocomplete="current-password"]', "TestPassword123");
+  await act(() => host.querySelector<HTMLButtonElement>(".password-eye")!.click());
+  expect(host.querySelector<HTMLInputElement>('[autocomplete="current-password"]')?.type).toBe("text");
   await click("Đăng ký");
-  await fill('[name="full_name"]', user.full_name);
-  await fill('[name="email"]', user.email);
-  await fill('input[type="password"]', "TestPassword123");
-  await fill('label:last-of-type input', "TestPassword123");
-  fetchMock.mockResolvedValueOnce(Response.json(value));
-  await expect(submit()).resolves.toBeUndefined();
+  expect(host.querySelectorAll('input[type="password"]')).toHaveLength(2);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+
+async function openOtp(flow: "register" | "forgot") {
+  await mount();
+  if (flow === "register") await fillRegistration();
+  else {
+    await fill('[name="email"]', user.email);
+    await click("Quên mật khẩu");
+  }
+  fetchMock.mockResolvedValueOnce(Response.json({ ok: true }, { status: 202 }));
+  await submit();
+}
+
+it.each(["register", "forgot"] as const)("keeps %s OTP editable after an invalid code", async flow => {
+  await openOtp(flow);
+  await fill('[autocomplete="one-time-code"]', "012345");
+  if (flow === "forgot") {
+    await fill('[name="new_password"]', "NewPassword123");
+    await fill('[name="confirm"]', "NewPassword123");
+  }
+  fetchMock.mockResolvedValueOnce(Response.json({ detail: "OTP không hợp lệ" }, {status: 400}));
+  await submit();
+  expect(host.textContent).toContain("OTP không hợp lệ");
+  await fill('[autocomplete="one-time-code"]', "001122");
+  expect(host.querySelector<HTMLInputElement>('[autocomplete="one-time-code"]')?.value).toBe("001122");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it.each(["register", "forgot"] as const)("uses the same %s endpoint after 60 seconds and clears old OTP", async flow => {
+  vi.useFakeTimers();
+  await openOtp(flow);
+  await fill('[autocomplete="one-time-code"]', "012345");
+  expect(button("Gửi lại sau").disabled).toBe(true);
+  for (let i = 0; i < 60; i++) await act(async () => { vi.advanceTimersByTime(1000); });
+  fetchMock.mockResolvedValueOnce(Response.json({ok: true}, {status: 202}));
+  await click("Gửi lại mã");
+  expect(request(1)).toEqual(request(0));
+  expect(host.querySelector<HTMLInputElement>('[autocomplete="one-time-code"]')?.value).toBe("");
+  expect(button("Gửi lại sau").disabled).toBe(true);
+});
+
+it("keeps the original code valid when editing the registration name during cooldown", async () => {
+  await openOtp("register");
+  await click("Sửa thông tin");
+  await fill('[name="full_name"]', "Tên đã sửa");
+  await submit();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(host.querySelector('[autocomplete="one-time-code"]')).not.toBeNull();
+});
+
+it("rejects malformed registration OTP responses", async () => {
+  await mount();
+  await fillRegistration();
+  fetchMock.mockResolvedValueOnce(Response.json({}));
+  await submit();
   expect(host.querySelector('[autocomplete="one-time-code"]')).toBeNull();
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("OTP");
-  expect(host.querySelector(".success-box")).toBeNull();
-  expect(host.querySelector<HTMLInputElement>('[name="email"]')?.value).toBe(user.email);
+  expect(host.textContent).toContain("OTP");
 });

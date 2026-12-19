@@ -113,7 +113,7 @@ Backend phải giới hạn dữ liệu theo tổ chức và kiểm tra lại qu
 
 Lỗi import quản trị có trong commit nền `844b58d` đã được sửa ở `c2490ae`, bổ sung `AdminConsole` và `CompaniesPage` cùng các module liên quan. Nhánh hiện chạy toàn bộ test, typecheck và build với cấu hình TypeScript/CI chuẩn.
 
-Sau đăng ký thành công, giao diện chuyển về đăng nhập. Mật khẩu đăng ký dài 10–128 ký tự, có ít nhất một chữ A–Z và một chữ số. Khi triển khai bản build, cấu hình máy chủ phục vụ `index.html` cho các đường dẫn giao diện và chuyển tiếp `/api` tới máy chủ xác thực.
+Sau khi xác nhận OTP và đăng ký thành công, giao diện tự đăng nhập. Nếu đăng nhập thất bại, người dùng có thể thử lại. Mật khẩu đăng ký dài 10–128 ký tự, có ít nhất một chữ A–Z và một chữ số. Khi triển khai bản build, cấu hình máy chủ phục vụ `index.html` cho các đường dẫn giao diện và chuyển tiếp `/api` tới máy chủ xác thực.
 
 Kiểm thử frontend dùng phản hồi API giả lập, không tạo tài khoản trên máy chủ thật. Không kèm backend, cơ sở dữ liệu, `.env`, tài khoản thật hoặc thư mục cài đặt thư viện.
 
