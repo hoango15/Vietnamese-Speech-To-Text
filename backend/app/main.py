@@ -39,7 +39,7 @@ attempts=defaultdict(deque)
 
 @app.middleware('http')
 async def limits(request:Request,call_next):
-    if request.url.path in ('/api/auth/login','/api/auth/register'):
+    if request.url.path in ('/api/auth/login','/api/auth/register','/api/auth/register/otp','/api/auth/forgot-password','/api/auth/reset-password'):
         key=(request.client.host if request.client else 'unknown',request.url.path)
         allowed=True
         try:

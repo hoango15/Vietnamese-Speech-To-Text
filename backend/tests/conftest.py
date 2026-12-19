@@ -13,8 +13,9 @@ def api():
     config.DATABASE_URL = os.environ['TEST_DATABASE_URL']
     config.MIGRATION_DATABASE_URL = config.DATABASE_URL
     config.STORAGE_ROOT = Path(os.getenv('TEST_STORAGE_ROOT', str(Path(__file__).resolve().parents[2] / '.runtime/test-storage'))).resolve()
-    from app.bootstrap import migrate
-    migrate()
+    if os.getenv('TEST_DATABASE_PREPARED') != '1':
+        from app.bootstrap import migrate
+        migrate()
     from fastapi.testclient import TestClient
     from app.main import app
     with TestClient(app) as client:
