@@ -76,3 +76,21 @@ it("does not clear a newer login when an abandoned logout completes", async () =
   expect(sessions).toEqual([next]);
   expect(host.textContent).toBe("Logout closed");
 });
+it("keeps the session on a logout outage and retries with cookie and bearer credentials", async () => {
+  await mount();
+  const sessions: (Session | null)[] = [];
+  api.onSession = value => sessions.push(value);
+  fetchMock.mockResolvedValueOnce(Response.json({ detail: "Try again later" }, { status: 503 }));
+  await submit();
+  expect(sessions).toEqual([]);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Try again later");
+  expect(host.querySelector<HTMLButtonElement>('button[type="button"]')?.disabled).toBe(false);
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await submit();
+  const [url, options] = fetchMock.mock.calls[1] as [string, RequestInit];
+  expect(url).toBe("/api/auth/logout");
+  expect(options.credentials).toBe("include");
+  expect(new Headers(options.headers).get("Authorization")).toBe("Bearer logout-test-token");
+  expect(sessions).toEqual([null]);
+  expect(host.querySelector('a[href="/login"]')).not.toBeNull();
+});
