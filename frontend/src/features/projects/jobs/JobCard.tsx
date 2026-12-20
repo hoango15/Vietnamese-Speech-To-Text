@@ -8,9 +8,10 @@ import { message } from "../../../shared/lib/errors";
 import { useAction } from "../../../shared/hooks/useAction";
 import "./jobs.css";
 
-export function JobCard({ job, canEdit, onComplete, onChange, onResults }: {
+export function JobCard({ job, canEdit, onComplete, onChange, onResults, polling = true }: {
   job: Job;
   canEdit: boolean;
+  polling?: boolean;
   onComplete?: (job: Job) => void;
   onChange?: (job: Job) => void;
   onResults?: () => void;
@@ -39,7 +40,7 @@ export function JobCard({ job, canEdit, onComplete, onChange, onResults }: {
     return () => clearInterval(timer);
   }, [value.job_id, value.job_status_code]);
   useEffect(() => {
-    if (!["QUEUED", "RUNNING"].includes(value.job_status_code)) return;
+    if (!polling || !["QUEUED", "RUNNING"].includes(value.job_status_code)) return;
     const controller = new AbortController();
     let loading = false;
     const timer = setInterval(async () => {
@@ -64,7 +65,7 @@ export function JobCard({ job, canEdit, onComplete, onChange, onResults }: {
       controller.abort();
       clearInterval(timer);
     };
-  }, [job.job_id, value.job_status_code]);
+  }, [job.job_id, value.job_status_code, polling]);
   const elapsed = value.started_at && value.job_status_code !== "QUEUED"
     ? Math.max(0, Math.floor(((value.finished_at ? Date.parse(value.finished_at) : now) - Date.parse(value.started_at)) / 1000))
     : 0;

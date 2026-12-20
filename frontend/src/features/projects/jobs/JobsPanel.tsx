@@ -1,6 +1,8 @@
 import { RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { api } from "../../../shared/api/client";
+import { message } from "../../../shared/lib/errors";
 import type { Job, List, Project } from "../../../shared/types";
 import { Empty, ErrorBox, Loading, Pagination, statusNames } from "../../../shared/ui/components";
 import { useResource } from "../../../shared/hooks/useResource";
@@ -14,12 +16,42 @@ export function JobsPanel({ project }: { project: Project }) {
   const q = params.get("jobs_q") ?? "";
   const status = params.get("jobs_status") ?? "";
   const pageValue = Number(params.get("jobs_page") ?? 1);
-  const page = Number.isInteger(pageValue) && pageValue > 0 ? pageValue : 1;
+  const page = Number.isSafeInteger(pageValue) && pageValue > 0 ? pageValue : 1;
   const query = new URLSearchParams({ q, page: String(page), page_size: "20" });
   if (status) query.set("status", status);
-  const { data, error, loading, reload } = useResource<List<Job>>(
-    `/projects/${project.project_id}/jobs?${query}`,
-  );
+  const path = `/projects/${project.project_id}/jobs?${query}`;
+  const { data, setData, error, loading, reload } = useResource<List<Job>>(path);
+  const mutationVersion = useRef(0);
+  const [backgroundError, setBackgroundError] = useState({ path, message: "" });
+  const refreshError = backgroundError.path === path ? backgroundError.message : "";
+  function refresh() { mutationVersion.current++; reload(); }
+  useEffect(() => {
+    if (loading || error) return;
+    const controller = new AbortController();
+    let pending = false;
+    setBackgroundError({ path, message: "" });
+    const timer = setInterval(async () => {
+      if (pending) return;
+      pending = true;
+      const version = mutationVersion.current;
+      try {
+        const updated = await api.request<List<Job>>(path, { signal: controller.signal });
+        if (!controller.signal.aborted && version === mutationVersion.current) {
+          setData(updated); setBackgroundError({ path, message: "" });
+        }
+      } catch (cause) {
+        if (!controller.signal.aborted && version === mutationVersion.current) setBackgroundError({ path, message: message(cause) });
+      } finally { pending = false; }
+    }, 2000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [path, loading, error, setData]);
+  useEffect(() => {
+    if (!data || loading || error) return;
+    const lastPage = Math.max(1, Math.ceil(data.total / 20));
+    if (page > lastPage) setParams(current => {
+      const next = new URLSearchParams(current); next.set("jobs_page", String(lastPage)); return next;
+    }, { replace: true });
+  }, [data?.total, page, loading, error, setParams]);
   function filter(values: Record<string, string>) {
     setParams(current => {
       const next = new URLSearchParams(current);
@@ -38,7 +70,7 @@ export function JobsPanel({ project }: { project: Project }) {
         <button
           className="icon-button"
           aria-label="Cập nhật lịch sử"
-          onClick={reload}
+          onClick={refresh}
         >
           <RefreshCw size={18} />
         </button>
@@ -54,13 +86,14 @@ export function JobsPanel({ project }: { project: Project }) {
         </select>
         <button className="button secondary small">Tìm kiếm</button>
       </form>
+      {refreshError && <ErrorBox error={refreshError} retry={refresh} />}
       {error ? (
-        <ErrorBox error={error} retry={reload} />
+        <ErrorBox error={error} retry={refresh} />
       ) : loading ? (
         <Loading />
       ) : data?.items.length ? (
         data.items.map((job) => (
-          <JobCard job={job} canEdit={project.can_edit} key={job.job_id} onChange={reload} onResults={() => setSelected(job)} />
+          <JobCard job={job} polling={false} canEdit={project.can_edit && !project.deleted_at && !refreshError} key={job.job_id} onChange={refresh} onResults={() => setSelected(job)} />
         ))
       ) : (
         <Empty
