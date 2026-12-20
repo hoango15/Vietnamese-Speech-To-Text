@@ -20,7 +20,7 @@ docker exec "$smoke_web" nginx -t
 smoke_url="http://$(docker port "$smoke_web" 80/tcp)"
 
 # Static pages must start even before Docker DNS can find the API container.
-curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-connrefused \
+curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-all-errors \
   -D "$smoke_tmp/index.headers" -o "$smoke_tmp/index.html" "$smoke_url/"
 curl --fail --silent --show-error "$smoke_url/projects/example?tab=content" -o "$smoke_tmp/route.html"
 cmp "$smoke_tmp/index.html" "$smoke_tmp/route.html"

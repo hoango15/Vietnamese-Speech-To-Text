@@ -46,8 +46,11 @@ On Linux, macOS or WSL with Docker and Bash:
 ```sh
 docker build -t thanh-am-frontend:ci ./frontend
 bash frontend/scripts/test-container.sh thanh-am-frontend:ci
+bash frontend/scripts/test-container-startup.sh thanh-am-frontend:ci
 ```
 
 The script creates isolated temporary containers and a Docker network, then removes those containers/network when it exits. It checks Nginx syntax, static startup before the API, SPA routes, a stub API's path/query/auth/cookie forwarding and 404 response, asset caching and security headers. It uses synthetic test tokens and does not contact the real backend.
+
+The startup regression delays the real Nginx entrypoint by three seconds while Docker already exposes its port, then runs the complete checks. The initial readiness request retries transient transport failures, including an empty reply (curl 52) or receive/reset error (curl 56), up to 20 retries. Exhausted retries and failed routing/header assertions still fail the job.
 
 GitHub Actions runs the existing frontend tests/build, checks ignored build-context sentinels in the build stage, builds the final image and runs the container checks. These checks verify packaging and routing; they do not replace a browser test or integration test with the deployed backend.

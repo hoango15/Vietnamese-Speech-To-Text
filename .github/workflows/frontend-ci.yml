@@ -43,3 +43,5 @@ jobs:
         run: docker build -t thanh-am-frontend:ci .
       - name: Check container routing and headers
         run: bash scripts/test-container.sh thanh-am-frontend:ci
+      - name: Check delayed container startup
+        run: bash scripts/test-container-startup.sh thanh-am-frontend:ci
