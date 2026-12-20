@@ -677,3 +677,43 @@ it('opens and seeks the historical media selected from a job result without auto
   const player = host.querySelector<HTMLAudioElement>('audio')!; expect(player).not.toBeNull(); expect(player.currentTime).toBe(0);
   await act(() => player.dispatchEvent(new Event('loadedmetadata'))); expect(player.currentTime).toBe(12); expect(play).not.toHaveBeenCalled(); play.mockRestore();
 });
+it('connects topic previews, draft protection, version selection and Word download on the project route', async () => {
+  const value = { minutes_id: 'minutes-topics', project_id: 'p1', media_file_id: 'm1', meeting_title: 'Họp chủ đề', meeting_date: null,
+    summary_text: 'Tóm tắt cần giữ', notes_text: 'Ghi chú', participants: ['Lan'], meeting_time: '09:30', version_no: 1, llm_model_name: 'local', created_at: project.created_at,
+    topics: [{ topic_title: 'Chủ đề hiện tại', topic_summary: 'Ý hiện tại', source_start_ms: 12000 }], decisions: [], action_items: [] };
+  let finish!: (response: Response) => void; let saved = value; const requests: string[] = [];
+  const downloads: string[] = []; vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function(this: HTMLAnchorElement) { downloads.push(this.download); });
+  const confirm = vi.fn(() => false); vi.stubGlobal('confirm', confirm);
+  await mount((url, options) => {
+    requests.push(url);
+    if (url === '/api/projects/p1/media') return Response.json({ items: [media], total: 1 });
+    if (url === '/api/minutes/minutes-topics' && options.method !== 'PATCH') return Response.json(value);
+    if (url === '/api/minutes/minutes-saved') return Response.json(saved);
+    if (url.endsWith('/topics/preview')) return new Promise<Response>(resolve => { finish = resolve; });
+    if (options.method === 'PATCH') { saved = { ...value, ...JSON.parse(String(options.body)), minutes_id: 'minutes-saved', version_no: 2 }; return Response.json(saved); }
+    if (url === '/api/minutes/minutes-saved/download') return new Response('word-bytes');
+    if (url === '/api/system/capabilities') return Response.json({ asr: false, ocr: false, diarization: false, llm: false, asr_model: '', max_upload_bytes: 1024 });
+    return Response.json({ items: [], total: 0 });
+  }, {}, '/projects/p1?tab=minutes&media=m1&minutes=minutes-topics&jobs_q=retained');
+  expect(host.querySelector('.topic-card')).not.toBeNull();
+  const find = (text: string) => { const result = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === text); expect(result, text).toBeDefined(); return result!; };
+  await act(() => find('Tạo lại chủ đề').click());
+  expect(find('Tệp nguồn').disabled).toBe(true);
+  expect(host.querySelector<HTMLSelectElement>('[aria-label="Chọn tệp xem trước"]')?.disabled).toBe(true);
+  await act(() => finish(Response.json({ topics: [{ topic_title: 'Chủ đề đã đối chiếu', topic_summary: 'Ý mới', source_start_ms: 15000 }], used_ai: false })));
+  await act(() => find('Áp dụng chủ đề').click());
+  await act(() => find('Tệp nguồn').click());
+  expect(confirm).toHaveBeenCalled(); expect(new URLSearchParams(window.location.search).get('tab')).toBe('minutes');
+  await act(() => find('Lưu biên bản').click());
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get('minutes')).toBe('minutes-saved'); expect(params.get('media')).toBe('m1'); expect(params.get('jobs_q')).toBe('retained');
+  expect(saved.topics).toEqual([{ topic_title: 'Chủ đề đã đối chiếu', topic_summary: 'Ý mới', source_start_ms: 15000 }]);
+  expect(saved.summary_text).toBe('Tóm tắt cần giữ'); expect(find('Tệp nguồn').disabled).toBe(false);
+  const player = host.querySelector<HTMLAudioElement>('audio')!;
+  await act(() => player.dispatchEvent(new Event('loadedmetadata')));
+  await act(() => host.querySelector<HTMLAnchorElement>('.topic-card .timestamp')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+  expect(player.currentTime).toBe(15);
+  await act(() => find('Tải Word').click());
+  expect(requests).toContain('/api/minutes/minutes-saved/download'); expect(downloads).toContain('bien-ban-v2.docx');
+  vi.restoreAllMocks();
+});
