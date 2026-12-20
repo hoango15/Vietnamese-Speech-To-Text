@@ -25,6 +25,7 @@ export interface Project {
   company_name?: string | null;
   project_type?: "VIDEO" | "IMAGE" | "LECTURE" | "AUDIO" | null;
   can_invite?: boolean;
+  is_project_manager?: boolean;
   project_status_code: string;
   owner_user_id: string;
   owner_name: string;
@@ -36,6 +37,14 @@ export interface Project {
   member_count: number;
   media_kind?: string;
   progress_percent?: number;
+}
+export interface Member {
+  user_id: string;
+  email: string;
+  full_name: string;
+  permission: "EDITOR" | "VIEWER" | "PROJECT_MANAGER";
+  is_active?: boolean;
+  user_role_code?: Role;
 }
 export interface Audit {
   audit_log_id: string;

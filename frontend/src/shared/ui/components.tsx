@@ -94,6 +94,9 @@ export const statusNames: Record<string, string> = {
   RUNNING: "Đang xử lý",
   SUCCEEDED: "Hoàn thành",
   CANCELED: "Đã hủy",
+  EDITOR: "Chỉnh sửa nội dung",
+  VIEWER: "Chỉ xem",
+  PROJECT_MANAGER: "Quản lý dự án",
 };
 
 export function Status({ code }: { code: string }) {

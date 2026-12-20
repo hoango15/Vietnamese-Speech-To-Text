@@ -9,6 +9,7 @@ import { useUnsavedChanges } from "../../shared/hooks/useUnsavedChanges";
 import { MediaPanel } from "./media/MediaPanel";
 import { UploadPanel } from "./media/UploadPanel";
 import { JobsPanel } from "./jobs/JobsPanel";
+import { MembersPanel } from "./members/MembersPanel";
 import { ProjectForm } from "./components/ProjectForm";
 import { ProjectOverviewPanel } from "./overview/ProjectOverviewPanel";
 import { TranscriptEditor } from "./transcript/TranscriptEditor";
@@ -20,6 +21,7 @@ export default function ProjectPage() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const history = params.get("tab") === "jobs";
+  const membersTab = params.get("tab") === "members";
   const overview = params.get("tab") === "overview";
   const ocrTab = params.get("tab") === "ocr";
   const minutesTab = params.get("tab") === "minutes";
@@ -61,7 +63,7 @@ export default function ProjectPage() {
     : sources.find(item => item.is_current) ?? sources[0];
   const isImage = Boolean(current?.mime_type.startsWith("image/"));
   const transcriptTab = params.get("tab") === "transcript" || (params.get("tab") === "content" && params.has("t") && !isImage);
-  const imageContent = !overview && !history && !transcriptTab && !ocrTab && !minutesTab && isImage;
+  const imageContent = !membersTab && !overview && !history && !transcriptTab && !ocrTab && !minutesTab && isImage;
   const showOCR = ocrTab || imageContent;
   useEffect(() => {
     // Keep source-bound editors attached if processing changes the server's current file.
@@ -78,7 +80,7 @@ export default function ProjectPage() {
   if (project.error && !project.data) return <ErrorBox error={project.error} retry={project.reload} />;
   const p = project.data;
   if (!p) return null;
-  if (!p.deleted_at && !history && !overview && media.data && requestedMedia && !current) {
+  if (!p.deleted_at && !membersTab && !history && !overview && media.data && requestedMedia && !current) {
     const fallback = new URLSearchParams(params);
     fallback.delete("media");
     return <div className="card panel stack">
@@ -102,13 +104,14 @@ export default function ProjectPage() {
       </div>
       <nav className="project-tabs" aria-label="Màn hình dự án">
         <button className="button secondary" aria-pressed={overview} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("overview")}>Tổng quan dự án</button>
-        <button className="button secondary" aria-pressed={!history && !overview && !transcriptTab && !ocrTab && !minutesTab} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("content")}>Tệp nguồn</button>
+        <button className="button secondary" aria-pressed={!membersTab && !history && !overview && !transcriptTab && !ocrTab && !minutesTab} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("content")}>Tệp nguồn</button>
         <button className="button secondary" aria-pressed={transcriptTab} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("transcript")}>Bản ghi</button>
         <button className="button secondary" aria-pressed={ocrTab} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("ocr")}>OCR</button>
         <button className="button secondary" aria-pressed={minutesTab} disabled={sourceBusy || recordingDirty || editorBusy || !current || isImage} onClick={() => changeTab("minutes")}>Biên bản</button>
+        <button className="button secondary" aria-pressed={membersTab} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("members")}>Thành viên</button>
         <button className="button secondary" aria-pressed={history} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("jobs")}>Lịch sử xử lý</button>
       </nav>
-      {overview ? <ProjectOverviewPanel key={p.project_id} project={p} media={media.data?.items ?? []} /> : history ? <JobsPanel key={p.project_id} project={p} /> : <div className="project-media-layout">
+      {membersTab ? <MembersPanel key={p.project_id} project={project.error ? { ...p, can_manage: false, can_invite: false } : p} onChanged={project.reload} /> : overview ? <ProjectOverviewPanel key={p.project_id} project={p} media={media.data?.items ?? []} /> : history ? <JobsPanel key={p.project_id} project={p} /> : <div className="project-media-layout">
         <MediaPanel key={p.project_id} project={p} media={media.data?.items ?? []} loading={media.loading} error={media.error} reload={media.reload} disabled={sourceBusy || recordingDirty || editorDirty || editorBusy} onProcessed={processingComplete} mediaRef={mediaRef} />
         {transcriptTab ? current && !current.mime_type.startsWith("image/") ? <TranscriptEditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={p} mediaId={current.media_file_id} seek={seek} reportDirty={reportDirty} /> : <div className="card"><Empty title="Chọn tệp âm thanh hoặc video để xem bản ghi" /></div>
           : minutesTab ? current && !isImage ? <MinutesEditor key={`${p.project_id}:${current.media_file_id}:${params.get("minutes") ?? "latest"}:${resultVersion}`} project={editorProject} mediaId={current.media_file_id} minutesId={params.get("minutes") ?? undefined} onSelect={selectMinutes} seek={seek} reportDirty={reportDirty} reportBusy={setEditorBusy} /> : <div className="card"><Empty title="Chọn tệp âm thanh hoặc video để xem biên bản" /></div>

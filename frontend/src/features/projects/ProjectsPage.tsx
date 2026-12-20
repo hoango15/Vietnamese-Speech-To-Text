@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Pencil, Plus, Search, Trash2, Users } from "lucide-react";
 import { api } from "../../shared/api/client";
 import { canCreateProject } from "./lib/permissions";
 import type { List, Project } from "../../shared/types";
@@ -182,6 +182,7 @@ export function ProjectsPage({ personal = false }: { personal?: boolean }) {
                   <td className="muted desktop-column">{date(project.updated_at)}</td>
                   <td>
                     <div className="row-actions">
+                      {project.can_invite && !deleted && <Link className="button secondary small" to={`/projects/${project.project_id}?tab=members`}><Users size={15} />Quản lý thành viên</Link>}
                       {project.can_manage &&
                         (deleted ? (
                           <>

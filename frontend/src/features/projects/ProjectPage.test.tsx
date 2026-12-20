@@ -587,3 +587,24 @@ it.each([true, false])("does not repin a deleted image while source refresh is p
     expect(host.textContent).toContain("Thêm tệp để bắt đầu");
   }
 });
+
+it("opens members independently of stale media and preserves the other URL filters", async () => {
+  const requests: string[] = [];
+  await mount(url => {
+    requests.push(url);
+    return Response.json({ items: [], total: 0 });
+  }, { can_invite: true }, "/projects/p1?tab=members&media=missing&jobs_q=meeting");
+  expect(host.querySelector('.members-panel h2')?.textContent).toBe("Thành viên dự án");
+  expect(host.querySelector('.project-media-layout')).toBeNull();
+  expect(requests).toContain("/api/projects/p1/members");
+  expect(window.location.search).toContain("media=missing");
+  expect(window.location.search).toContain("jobs_q=meeting");
+});
+it("offers read-only membership to viewers without content editors or sharing controls", async () => {
+  await mount(() => Response.json({ items: [], total: 0 }), { can_manage: false, can_edit: false, can_invite: false }, "/projects/p1?tab=members");
+  const panel = host.querySelector('.members-panel');
+  expect(panel).not.toBeNull();
+  expect(panel?.querySelector('form')).toBeNull();
+  expect(host.querySelector('.upload-drop')).toBeNull();
+  expect(host.querySelector('.project-tabs [aria-pressed="true"]')?.textContent).toBe("Thành viên");
+});

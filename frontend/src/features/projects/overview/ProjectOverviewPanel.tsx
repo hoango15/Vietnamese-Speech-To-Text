@@ -1,12 +1,10 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { Activity, ArrowRight, Clock3, FileAudio, FolderOpen, RefreshCw, ShieldCheck, Users } from "lucide-react";
-import type { Audit, Job, List, Media, Project } from "../../../shared/types";
+import type { Audit, Job, List, Media, Member, Project } from "../../../shared/types";
 import { bytes, date, time } from "../../../shared/lib/format";
 import { useResource } from "../../../shared/hooks/useResource";
-import { Avatar, Empty, ErrorBox, FileIcon, Loading, Status } from "../../../shared/ui/components";
+import { Avatar, Empty, ErrorBox, FileIcon, Loading, Status, statusNames } from "../../../shared/ui/components";
 import "./overview.css";
-
-type Member = { user_id: string; full_name: string; permission: "EDITOR" | "VIEWER" };
 
 const actions: Record<string, string> = {
   CREATE: "Đã tạo dự án", UPDATE: "Đã cập nhật dự án", START_JOB: "Đã bắt đầu xử lý",
@@ -73,8 +71,9 @@ export function ProjectOverviewPanel({ project, media }: { project: Project; med
           <div className="overview-member"><Avatar name={project.owner_name} /><div><strong>{project.owner_name}</strong><small>Người quản lý dự án</small></div><ShieldCheck size={17} /></div>
           {members.error ? <ErrorBox error={members.error} retry={members.reload} /> : members.loading ? <Loading />
             : members.data?.items.slice(0, 4).map(member => <div className="overview-member" key={member.user_id}>
-              <Avatar name={member.full_name} /><div><strong>{member.full_name}</strong><small>{member.permission === "EDITOR" ? "Biên tập viên" : "Chỉ xem"}</small></div>
+              <Avatar name={member.full_name} /><div><strong>{member.full_name}</strong><small>{statusNames[member.permission] ?? member.permission}</small></div>
             </div>)}
+          <Link className="text-link" to={`/projects/${project.project_id}?tab=members${mediaQuery}`}>Xem thành viên<ArrowRight size={15} /></Link>
         </section>
         <section className="card overview-card overview-permission">
           <ShieldCheck size={25} /><h2>Quyền của bạn</h2><p>{project.project_scope === "PERSONAL"

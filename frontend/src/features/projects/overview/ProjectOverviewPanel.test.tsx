@@ -58,3 +58,10 @@ it("refreshes failed member and job summaries without navigating away", async ()
   expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(host.textContent).toContain("Dự án chưa chạy tác vụ xử lý");
 });
+
+it("labels delegated managers correctly and links to the membership tab", async () => {
+  await mount(url => Response.json({ items: url.endsWith('/members') ? [{ user_id: 'manager', full_name: 'Người được giao', permission: 'PROJECT_MANAGER' }] : [], total: 1 }));
+  const row = [...host.querySelectorAll('.overview-member')].find(item => item.textContent?.includes('Người được giao'));
+  expect(row?.textContent).toContain('Quản lý dự án');
+  expect(host.querySelector('a[href="/projects/p1?tab=members&media=m1"]')).not.toBeNull();
+});
