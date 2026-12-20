@@ -3,13 +3,15 @@ import time
 from typing import Literal
 from uuid import UUID
 from fastapi import APIRouter,Depends,HTTPException,Header
-from fastapi.responses import StreamingResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import Field
 from psycopg.types.json import Jsonb
 from .auth import StrictBody
 from ..core.db import connection,one,all_rows,audit
-from ..core.security import current_user
+from ..core.security import current_user, require_role
 from ..core.access import project,resource,pagination
+from ..services.glossaries import visible_glossary
 
 from ..core.sources import source_id,project_status
 
@@ -29,8 +31,30 @@ def job_data(conn,row):
         WHERE s.job_id=%s ORDER BY t.stage_order''',(row['job_id'],))}
 
 
+JOB_NOTICES = {
+    'QUEUED': 'Tác vụ đã vào hàng đợi',
+    'RETRY': 'Đã yêu cầu chạy lại tác vụ',
+    'RUNNING': 'Tác vụ đang xử lý',
+    'SUCCEEDED': 'Kết quả đã sẵn sàng',
+    'FAILED': 'Xử lý tác vụ thất bại',
+    'CANCELED': 'Tác vụ đã hủy',
+}
+
+
 def event(conn,jid,event_type,payload):
     conn.execute('INSERT INTO job_event(job_id,event_type,event_payload) VALUES (%s,%s,%s)',(jid,event_type,Jsonb(payload)))
+    if event_type in JOB_NOTICES:
+        # Only lifecycle events refresh the inbox, never progress or raw error details.
+        conn.execute('''INSERT INTO notification(user_id,project_id,job_id,job_status,title,body)
+            SELECT j.requested_by_user_id,j.project_id,j.job_id,j.job_status_code,%s,
+                   concat_ws(' · ',p.project_title,m.file_name)
+            FROM processing_job j JOIN project p ON p.project_id=j.project_id
+            JOIN media_file m ON m.media_file_id=j.media_file_id
+            WHERE j.job_id=%s
+            ON CONFLICT(job_id) DO UPDATE SET job_status=EXCLUDED.job_status,
+                title=EXCLUDED.title,body=EXCLUDED.body,created_at=clock_timestamp(),is_read=false,
+                user_id=EXCLUDED.user_id
+            WHERE notification.job_status IS DISTINCT FROM EXCLUDED.job_status''',(JOB_NOTICES[event_type],jid))
 
 
 def enqueue(job_id):
@@ -39,6 +63,7 @@ def enqueue(job_id):
         process_job.apply_async(args=[str(job_id)],task_id=str(job_id),retry=False)
     except Exception:
         with connection() as conn:
+            conn.execute('SELECT p.project_id FROM project p JOIN processing_job j USING(project_id) WHERE j.job_id=%s FOR UPDATE OF p',(job_id,))
             row=one(conn,'SELECT * FROM processing_job WHERE job_id=%s FOR UPDATE',(job_id,))
             if row and row['job_status_code']=='QUEUED':
                 conn.execute("UPDATE processing_job SET job_status_code='RUNNING' WHERE job_id=%s",(job_id,))
@@ -49,6 +74,7 @@ def enqueue(job_id):
 
 class JobBody(StrictBody):
     media_file_id:UUID
+    billing_mode:Literal['free','paid']|None=None
     payment_id:UUID|None=None
     glossary_id:UUID|None=None
     is_minutes_requested:bool=True
@@ -66,8 +92,8 @@ def prepare_job(conn,user,pid,body,job_kind=None):
     if media['project_id']!=pid or not media['media_kind_code'].startswith('ORIGINAL_'):raise HTTPException(422,'Chọn tệp nguồn của dự án')
     if one(conn,"SELECT 1 FROM processing_job WHERE media_file_id=%s AND job_status_code IN ('QUEUED','RUNNING')",(body.media_file_id,)):
         raise HTTPException(409,'Dự án đã có tác vụ đang chạy')
-    if body.glossary_id and not one(conn,'SELECT 1 FROM glossary WHERE glossary_id=%s',(body.glossary_id,)):
-        raise HTTPException(404,'Không tìm thấy từ điển')
+    if body.glossary_id:
+        visible_glossary(conn, user, body.glossary_id)
     import os
     from ..services.colab import provider
     model='colab-whisper' if provider('ASR_PROVIDER')=='colab' else os.getenv('WHISPER_MODEL','base')
@@ -85,13 +111,23 @@ def prepare_job(conn,user,pid,body,job_kind=None):
 
 def create_job(conn,user,pid,body,job_kind=None):
     media,kind,model=prepare_job(conn,user,pid,body,job_kind)
+    from ..core import config
     from ..services import paid_asr
+    if body.billing_mode and (kind!='TRANSCRIBE' or body.payment_id):
+        raise HTTPException(422, 'Lựa chọn miễn phí hoặc trả phí chỉ áp dụng cho tác vụ nhận dạng dùng ví Redis')
+    if body.billing_mode=='paid' and (not config.VNPAY_ENABLED or user['user_role_code']=='ADMIN'):
+        raise HTTPException(422, 'Chế độ trả phí hiện không áp dụng cho tài khoản này')
     if body.admin_asr_provider and user['user_role_code'] != 'ADMIN':
         raise HTTPException(403, 'Chỉ quản trị viên được chọn dịch vụ nhận dạng.')
+    if body.billing_mode:
+        model = billing_asr_model(body.billing_mode, model)
     if kind=='TRANSCRIBE' and body.admin_asr_provider=='deepgram':
         if not paid_asr.ready():raise HTTPException(503,'Deepgram chưa được cấu hình trên máy chủ.')
         model=paid_asr.MODEL
     elif kind=='TRANSCRIBE' and body.admin_asr_provider=='colab':
+        from ..services import colab
+        if not colab.asr_endpoint_configured():
+            raise HTTPException(503,'Colab chưa được cấu hình trên máy chủ.')
         model='colab-whisper'
     if kind=='TRANSCRIBE' and body.payment_id:
         from .payments import require_payment
@@ -104,19 +140,34 @@ def create_job(conn,user,pid,body,job_kind=None):
     if kind=='TRANSCRIBE' and body.payment_id:
         conn.execute('UPDATE payment SET job_id=%s,updated_at=now() WHERE payment_id=%s',(row['job_id'],body.payment_id))
     elif kind=='TRANSCRIBE':
-        from ..core import config
         if config.VNPAY_ENABLED:
             from ..services.resources import consume_resources
-            entry = consume_resources(conn,user,pid,media,row['job_id'],body.confirmed_credits)
-            if entry=='PROCESS' and paid_asr.enabled():
+            entry = consume_resources(conn,user,pid,media,row['job_id'],body.confirmed_credits,body.billing_mode)
+            if entry=='PROCESS' and (body.billing_mode=='paid' or paid_asr.enabled()):
                 row = one(conn,'UPDATE processing_job SET asr_model_name=%s WHERE job_id=%s RETURNING *',
                           (paid_asr.MODEL,row['job_id']))
     conn.execute("UPDATE project SET project_status_code='PROCESSING' WHERE project_id=%s",(pid,))
     event(conn,row['job_id'],'QUEUED',{'kind':kind})
-    if body.requested_exports:
-        event(conn,row['job_id'],'OPTIONS',{'requested_exports':list(dict.fromkeys(body.requested_exports))})
+    options={'requested_exports':list(dict.fromkeys(body.requested_exports))}
+    if kind=='TRANSCRIBE':
+        options.update(diarize=row['is_diarization_requested'],expected_speakers=row['expected_speaker_count'])
+    if kind=='TRANSCRIBE' or body.requested_exports:
+        event(conn,row['job_id'],'OPTIONS',options)
     audit(conn,user['user_id'],'START_JOB','project',pid,{'job_id':str(row['job_id']),'kind':kind})
     return job_data(conn,row)
+
+
+def billing_asr_model(mode, default_model):
+    from ..services import colab, paid_asr
+    if mode == 'free':
+        if not colab.asr_endpoint_configured():
+            raise HTTPException(503, 'Colab chưa được cấu hình cho lượt miễn phí.')
+        return 'colab-whisper'
+    if mode == 'paid':
+        if not paid_asr.available():
+            raise HTTPException(503, 'Chưa cấu hình API nhận dạng trả phí.')
+        return paid_asr.MODEL
+    return default_model
 
 
 @router.post('/projects/{project_id}/jobs',status_code=201)
@@ -161,7 +212,7 @@ def results(job_id:UUID,user=Depends(current_user)):
         minutes=one(conn,'''SELECT m.* FROM minutes m JOIN transcript t USING(transcript_id)
             WHERE t.job_id=%s ORDER BY m.version_no DESC LIMIT 1''',(job_id,))
         files=all_rows(conn,'''SELECT e.export_file_id,e.file_name,e.export_kind_code,e.source,e.transcript_id
-            FROM export_file e JOIN transcript t USING(transcript_id) WHERE t.job_id=%s
+            FROM export_file e JOIN transcript t USING(transcript_id) WHERE e.trashed_at IS NULL AND t.job_id=%s
             AND e.export_kind_code<>'BURNED_VIDEO'
             ORDER BY e.created_at DESC,e.export_file_id''',(job_id,))
         saved=one(conn,"SELECT event_payload FROM job_event WHERE job_id=%s AND event_type='RESULT' ORDER BY job_event_id DESC LIMIT 1",(job_id,))
@@ -173,13 +224,13 @@ def results(job_id:UUID,user=Depends(current_user)):
                 saved=options['event_payload'] if options else {}
             transcript=one(conn,'SELECT * FROM transcript WHERE transcript_id=%s AND project_id=%s',(saved.get('transcript_id'),job['project_id']))
             files=all_rows(conn,'''SELECT export_file_id,file_name,export_kind_code,source,transcript_id FROM export_file
-                WHERE project_id=%s AND (export_file_id=%s OR storage_key LIKE %s)''',
+                WHERE trashed_at IS NULL AND project_id=%s AND (export_file_id=%s OR storage_key LIKE %s)''',
                 (job['project_id'],saved.get('export_file_id'),f'exports/{job_id}-%'))
         elif job['job_kind']=='OCR':
             ocr=one(conn,'SELECT ocr_document_id,document_text FROM ocr_document WHERE ocr_document_id=%s AND project_id=%s',
                     (saved.get('ocr_document_id'),job['project_id']))
             files=all_rows(conn,'''SELECT e.export_file_id,e.file_name,e.export_kind_code,e.source,e.transcript_id
-                FROM export_file e WHERE e.project_id=%s AND EXISTS(SELECT 1 FROM job_event v
+                FROM export_file e WHERE e.trashed_at IS NULL AND e.project_id=%s AND EXISTS(SELECT 1 FROM job_event v
                 WHERE v.job_id=%s AND v.event_type='EXPORT' AND v.event_payload->>'export_file_id'=e.export_file_id::text)
                 ORDER BY e.created_at DESC,e.export_file_id''',(job['project_id'],job_id))
         if minutes:
@@ -201,10 +252,24 @@ def logs(job_id:UUID,user=Depends(current_user)):
         return {'items':rows,'total':len(rows)}
 
 
+@router.get('/jobs/{job_id}/logs/download')
+def download_logs(job_id: UUID, user=Depends(current_user)):
+    require_role(user, 'ADMIN')
+    with connection() as conn:
+        resource(conn, user, 'processing_job', 'job_id', job_id)
+        rows = all_rows(conn, 'SELECT * FROM job_event WHERE job_id=%s ORDER BY job_event_id', (job_id,))
+    return JSONResponse(
+        jsonable_encoder({'job_id': job_id, 'items': rows, 'total': len(rows)}),
+        headers={'Content-Disposition': f'attachment; filename="nhat-ky-tac-vu-{job_id}.json"',
+                 'Cache-Control': 'no-store'},
+    )
+
+
 @router.post('/jobs/{job_id}/cancel')
 def cancel(job_id:UUID,user=Depends(current_user)):
     with connection() as conn:
         row=resource(conn,user,'processing_job','job_id',job_id,write=True)
+        conn.execute('SELECT project_id FROM project WHERE project_id=%s FOR UPDATE',(row['project_id'],))
         conn.execute('SELECT job_id FROM processing_job WHERE job_id=%s FOR UPDATE',(job_id,))
         current=one(conn,'SELECT * FROM processing_job WHERE job_id=%s',(job_id,))
         if current['job_status_code'] not in ('QUEUED','RUNNING'):raise HTTPException(409,'Chỉ hủy được tác vụ đang chờ hoặc đang chạy')
@@ -212,6 +277,8 @@ def cancel(job_id:UUID,user=Depends(current_user)):
         conn.execute("""UPDATE job_stage SET stage_status_code='CANCELED',finished_at=GREATEST(now(),started_at)
             WHERE job_id=%s AND stage_status_code IN ('PENDING','RUNNING')""", (job_id,))
         project_status(conn,row['project_id'],'DRAFT')
+        from ..services.resources import refund_canceled_job
+        refund_canceled_job(conn, job_id)
         event(conn,job_id,'CANCELED',{})
         return job_data(conn,row)
 
