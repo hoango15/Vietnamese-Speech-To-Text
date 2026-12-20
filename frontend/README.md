@@ -91,10 +91,13 @@ Build from the repository root with `docker build -t thanh-am-frontend ./fronten
 
 | Yêu cầu | Nội dung gửi |
 | --- | --- |
-| `POST /api/auth/register` | `{ "full_name": "...", "email": "...", "password": "..." }` |
+| `POST /api/auth/register/otp` | `{ "email": "..." }` |
+| `POST /api/auth/register` | `{ "full_name": "...", "email": "...", "password": "...", "otp": "012345" }` |
 | `POST /api/auth/login` | `{ "email": "...", "password": "..." }` |
 | `POST /api/auth/refresh` | Khôi phục phiên qua cookie |
 | `POST /api/auth/logout` | Kết thúc phiên |
+| `POST /api/auth/forgot-password` | `{ "email": "..." }` |
+| `POST /api/auth/reset-password` | `{ "email": "...", "otp": "012345", "new_password": "..." }` |
 | `GET /api/dashboard` | Không có body; gửi access token qua header Bearer |
 
 Đăng nhập và refresh trả `{ access_token, user }`, theo kiểu `Session` trong `src/shared/types.ts`. Access token giữ trong bộ nhớ; API client gửi cookie với `credentials: "include"`. API chịu trách nhiệm kiểm tra dữ liệu, quản lý tài khoản và cấp cookie phiên.
@@ -134,3 +137,8 @@ OCR dùng `GET /api/projects/{id}/ocr?media_file_id={id}` và `GET /api/projects
 Lưu dùng `PATCH /api/ocr/{ocr_document_id}` với `{ revision, text }`; cho phép văn bản trống, tối đa 2.000.000 ký tự. Lỗi lưu, gồm xung đột `409`, giữ bản nháp. Tải lại khi đang sửa cần xác nhận bỏ nháp. Trong lúc lưu hoặc tải lại, nút lưu bị khóa. Khi bản nháp chưa lưu, đổi/xóa nguồn và cài đặt bị khóa; rời tab/trang hoặc đóng trang được bảo vệ như trình biên tập transcript. Upload và bản thu âm đang làm vẫn được bảo vệ khi chuyển tab.
 
 Tác vụ xử lý hoàn tất tự tải OCR mới khi trình biên tập sạch. Nếu đang sửa, bản nháp được giữ; người dùng chủ động tải lại sau khi giữ nội dung cần thiết. Các kiểm thử dùng API giả lập; cần backend OCR tương thích để nhận dạng và lưu dữ liệu thật.
+
+
+## Authentication and session delivery
+
+Part 2 includes email-OTP registration, sign-in, password recovery, session restoration and confirmed logout. See [the complete workflow, API contract, cancellation behavior and verification commands](docs/AUTHENTICATION.md). Existing upstream features remain in place; this update does not deploy a backend or configure live email delivery.
