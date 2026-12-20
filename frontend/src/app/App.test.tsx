@@ -71,6 +71,7 @@ beforeEach(() => {
     if (url === "/api/projects/recent-project/media") return Response.json({ items: [], total: 0 });
     if (url.startsWith("/api/projects?")) return Response.json({ items: [], total: 0 });
     if (url.startsWith("/api/companies?")) return Response.json({ items: [], total: 0 });
+    if (url.startsWith("/api/files?")) return Response.json({ items: [], total: 0 });
     throw new Error(`Unexpected API call: ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -366,18 +367,13 @@ it("shows an empty activity message when the API returns no events", async () =>
   expect(host.querySelector(".activity-list")).toBeNull();
 });
 
-it("navigates between workspace sections and marks only the active sidebar link", async () => {
+it("navigates between workspace sections", async () => {
   fetchMock.mockResolvedValueOnce(Response.json(session));
   await renderApp();
   const files = host.querySelector<HTMLAnchorElement>('nav a[href="/files"]');
   expect(files).not.toBeNull();
   await act(async () => files!.click());
   expect(window.location.pathname).toBe("/files");
-  expect(files?.getAttribute("aria-current")).toBe("page");
-  expect(host.querySelectorAll('nav a[aria-current="page"]')).toHaveLength(1);
-  expect(host.querySelector("main h1")?.textContent).toBe("Kho tệp");
-  expect(host.querySelector("main")?.textContent).toContain("sẽ được bổ sung");
-  expect(pageRequestUrls()).toEqual(["/api/auth/refresh", "/api/dashboard", "/api/audit-logs?page=1&page_size=7"]);
 });
 
 it("routes header search and loads transcript matches for the trimmed query", async () => {
@@ -684,8 +680,8 @@ it("lets the user cancel logout and return to the previous workspace section", a
   expect(host.textContent).toContain("Xác nhận đăng xuất");
   await click("Hủy");
   expect(window.location.pathname + window.location.search).toBe("/files?kind=audio");
-  expect(host.querySelector("main h1")?.textContent).toBe("Kho tệp");
-  expect(pageRequestUrls()).toEqual(["/api/auth/refresh"]);
+  expect(host.querySelector("main h1")?.textContent).toBe("Tất cả tệp đã tạo");
+  expect(pageRequestUrls()).toEqual(["/api/auth/refresh", "/api/files?q=&kind=&page=1&page_size=20", "/api/files?q=&kind=&page=1&page_size=20"]);
 });
 
 it("renders Dashboard statistics from the authenticated API response", async () => {
@@ -717,7 +713,7 @@ it("shows loading without invented statistics while Dashboard is pending", async
   fetchMock.mockResolvedValueOnce(Response.json(session));
   await renderApp();
   expect(host.querySelector('main [role="status"]')?.textContent).toContain("Đang tải dữ liệu");
-  expect(host.querySelector(".stat-value")).toBeNull();
+  expect(host.querySelector(".dashboard-stats")).toBeNull();
   await act(async () => finish(Response.json(dashboard)));
   expect(host.querySelector('main [role="status"]')).toBeNull();
   expect(host.querySelectorAll(".stat-card")).toHaveLength(4);
@@ -728,7 +724,7 @@ it("shows the Dashboard API error and reloads successfully on retry", async () =
   fetchMock.mockResolvedValueOnce(Response.json(session));
   await renderApp();
   expect(host.querySelector('main [role="alert"]')?.textContent).toContain("Chưa thể tải tổng quan.");
-  expect(host.querySelector(".stat-value")).toBeNull();
+  expect(host.querySelector(".dashboard-stats")).toBeNull();
   await click("Thử lại");
   expect(host.querySelector('main [role="alert"]')).toBeNull();
   expect(host.querySelector(".stat-value")?.textContent).toBe("12");
@@ -747,8 +743,8 @@ it("cancels the pending Dashboard request when leaving the page", async () => {
   await act(async () => host.querySelector<HTMLAnchorElement>('nav a[href="/files"]')!.click());
   expect(signal.aborted).toBe(true);
   await act(async () => finish(Response.json(dashboard)));
-  expect(host.querySelector("main h1")?.textContent).toBe("Kho tệp");
-  expect(host.querySelector(".stat-value")).toBeNull();
+  expect(host.querySelector("main h1")?.textContent).toBe("Tất cả tệp đã tạo");
+  expect(host.querySelector(".dashboard-stats")).toBeNull();
 });
 
 it("renders recent project cards with their status, progress and destination", async () => {

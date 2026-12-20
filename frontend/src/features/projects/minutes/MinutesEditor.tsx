@@ -136,11 +136,11 @@ export function MinutesEditor({
               ? `Phiên bản ${value.version_no}${dirty ? " · Chưa lưu" : ""}`
               : "Tổng hợp các nội dung quan trọng từ bản ghi"}
           </p>
-        </div>
-        <div className="row-actions">
-          {value && <button type="button" className="button secondary small" onClick={() => action.run(() => downloadMinutes(value))}>
+          {value && <button type="button" className="button secondary small minutes-download" onClick={() => action.run(() => downloadMinutes(value))}>
             <Download size={15} /> Tải Word
           </button>}
+        </div>
+        <div className="row-actions">
           <button
             className="icon-button"
             aria-label="Lịch sử biên bản"
