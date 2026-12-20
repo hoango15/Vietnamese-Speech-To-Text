@@ -27,7 +27,7 @@ npm run build
 - `src/features/auth/LogoutPage.tsx`: kết thúc phiên để có thể đăng nhập tài khoản khác.
 - `src/features/dashboard/DashboardPage.tsx`: lời chào, bốn thẻ thống kê, dự án và hoạt động gần đây từ API.
 - `src/features/projects/components/ProjectCards.tsx`: thẻ dự án với trạng thái, tiến độ, ngày cập nhật và số thành viên.
-- `src/features/projects/`: danh sách, tạo/sửa dự án, thùng rác và trang chi tiết.
+- `src/features/projects/`: project lists, create/edit settings, overview, membership, ownership transfer and trash/restore/permanent deletion. See [project workflows, permissions and API requirements](docs/PROJECTS.md).
 - `src/features/projects/media/`: xem trước nguồn, upload chia phần, ghi âm và bắt đầu xử lý tệp đã chọn.
 - `src/features/projects/jobs/`: tiến độ, thời gian, các giai đoạn, hủy/thử lại, lịch sử và kết quả riêng của từng tác vụ.
 - `src/features/projects/exports/`: xuất tệp và phụ đề video.
