@@ -231,6 +231,7 @@ export interface Capabilities {
   text_provider?: "local" | "colab";
   grammar?: boolean;
   billing_enabled?: boolean;
+  asr_options?: { colab?: boolean; deepgram?: boolean };
   max_upload_bytes: number;
 }
 
