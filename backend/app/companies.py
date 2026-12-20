@@ -105,12 +105,15 @@ def rename(company_id: UUID, body: CompanyName, user=Depends(current_user)):
 
 
 @router.get('/{company_id}/members')
-def members(company_id: UUID, q: str = '', page: int = 1, page_size: int = 20, user=Depends(current_user)):
+def members(company_id: UUID, q: str = '', page: int = 1, page_size: int = 20, active: bool | None = None, user=Depends(current_user)):
     limit, offset = pagination(page, page_size)
     with connection() as conn:
         company(conn, user, company_id)
         where = "company_id=%s AND user_role_code IN ('MEMBER','VIEWER') AND (email ILIKE %s OR full_name ILIKE %s)"
         params = (company_id, '%' + q[:200] + '%', '%' + q[:200] + '%')
+        if active is not None:
+            where += ' AND is_active=%s'
+            params = (*params, active)
         rows = all_rows(conn, 'SELECT * FROM app_user WHERE ' + where + ' ORDER BY full_name,user_id LIMIT %s OFFSET %s', (*params, limit, offset))
         return {'items': [public_user(row) for row in rows], 'total': one(conn, 'SELECT count(*) AS n FROM app_user WHERE ' + where, params)['n']}
 
@@ -166,20 +169,27 @@ def remove_member(company_id: UUID, user_id: UUID, user=Depends(current_user)):
 
 @router.patch('/{company_id}/owner')
 def transfer_owner(company_id: UUID, body: OwnerBody, user=Depends(current_user)):
-    require_role(user, 'ADMIN')
+    require_role(user, 'ADMIN', 'COMPANY_OWNER')
     with connection() as conn:
         actor = lock_management(conn, user)
-        require_role(actor, 'ADMIN')
+        require_role(actor, 'ADMIN', 'COMPANY_OWNER')
         row = company(conn, actor, company_id, manage=True)
         target = one(conn, 'SELECT * FROM app_user WHERE user_id=%s AND organization_id=%s FOR UPDATE', (body.owner_user_id, actor['organization_id']))
-        if not target or not target['is_active'] or target['user_role_code'] != 'COMPANY_OWNER':
-            raise HTTPException(400, 'Chủ mới phải là COMPANY_OWNER đang hoạt động')
-        if target['company_id']:
-            raise HTTPException(409, 'Chủ mới đã thuộc một công ty')
-        conn.execute('UPDATE app_user SET company_id=%s,company_projects_enabled=true WHERE user_id=%s', (company_id, body.owner_user_id))
+        if actor['user_role_code'] == 'ADMIN':
+            if not target or not target['is_active'] or target['user_role_code'] != 'COMPANY_OWNER':
+                raise HTTPException(400, 'Chủ mới phải là COMPANY_OWNER đang hoạt động')
+            if target['company_id']:
+                raise HTTPException(409, 'Chủ mới đã thuộc một công ty')
+        elif not target or not target['is_active'] or target['company_id'] != company_id or target['user_role_code'] not in ('MEMBER', 'VIEWER'):
+            raise HTTPException(400, 'Hãy chọn một thành viên đang hoạt động trong công ty của bạn')
+        conn.execute("""UPDATE app_user SET company_id=%s,company_projects_enabled=true,user_role_code='COMPANY_OWNER'
+            WHERE user_id=%s""", (company_id, body.owner_user_id))
+        if target['user_role_code'] != 'COMPANY_OWNER':
+            conn.execute('UPDATE refresh_token SET revoked_at=GREATEST(now(),created_at) WHERE user_id=%s AND revoked_at IS NULL', (body.owner_user_id,))
+            audit(conn, actor['user_id'], 'CHANGE_ROLE', 'user', body.owner_user_id, {'role': 'COMPANY_OWNER'}, company_id=company_id)
         conn.execute('UPDATE company SET owner_user_id=%s WHERE company_id=%s', (body.owner_user_id, company_id))
         conn.execute('UPDATE project SET owner_user_id=%s WHERE company_id=%s AND owner_user_id=%s', (body.owner_user_id, company_id, row['owner_user_id']))
         conn.execute('DELETE FROM project_member m USING project p WHERE m.project_id=p.project_id AND p.company_id=%s AND m.user_id=%s', (company_id, row['owner_user_id']))
         conn.execute('UPDATE app_user SET company_id=NULL WHERE user_id=%s', (row['owner_user_id'],))
         audit(conn, actor['user_id'], 'TRANSFER_COMPANY', 'company', company_id, {'owner_user_id': str(body.owner_user_id)}, company_id=company_id)
-        return company(conn, actor, company_id)
+        return company(conn, {**target, 'user_role_code': 'COMPANY_OWNER'}, company_id)
