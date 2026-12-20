@@ -33,7 +33,7 @@ npm run build
 - `src/features/projects/exports/`: xuất tệp và phụ đề video.
 - `src/features/projects/bookmarks/`: dấu mốc và ghi chú cá nhân theo từng tệp âm thanh/video; tạo, sửa, xóa và tua đến thời điểm đã lưu.
 - `src/features/projects/ocr/`: xem, chỉnh sửa và lịch sử OCR theo từng tệp ảnh; lưu theo revision và bảo vệ bản nháp.
-- `src/features/projects/minutes/`: versioned meeting minutes, metadata, topics, decisions, action items and source timestamps. See [meeting minutes and API requirements](docs/MINUTES.md).
+- `src/features/projects/minutes/`: versioned meeting minutes, metadata, searchable topic cards, reviewed topic previews, decisions, action items, source evidence/timestamps and Word downloads. See [meeting minutes and API requirements](docs/MINUTES.md).
 - `src/features/projects/transcript/VoiceProfilesPanel.tsx`: project voice sample registration, status, rename, enable/disable and retry inside the speaker dialog. See [voice sample workflows and backend prerequisites](docs/VOICE_PROFILES.md).
 - `src/features/assistant/`: project-aware chat dock, conversation history, guides, source citations and confirmed actions. See [assistant API and deployment requirements](docs/ASSISTANT.md).
 
