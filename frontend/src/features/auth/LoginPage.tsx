@@ -2,7 +2,7 @@ import "./otp.css";
 import { OtpInput } from "./OtpInput";
 import { PasswordRecovery } from "./PasswordRecovery";
 import { PasswordInput } from "../../shared/ui/PasswordInput";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { AudioLines, ChevronRight, FileText, ShieldCheck, Subtitles } from "lucide-react";
 import { api } from "../../shared/api/client";
@@ -25,6 +25,12 @@ export function LoginPage() {
     [password, setPassword] = useState(""),
     [confirm, setConfirm] = useState(""),
     [validation, setValidation] = useState("");
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    request.current = controller;
+    return () => controller.abort();
+  }, []);
   const { user, sessionEnded } = useAuth(),
     { run, busy } = useAction(),
     navigate = useNavigate(),
@@ -58,12 +64,18 @@ export function LoginPage() {
   }
 
   async function sendCode() {
-    const result = await api.request<{ ok: boolean }>("/auth/register/otp", { method: "POST", body: { email } });
-    if (result?.ok !== true) throw new Error("Không thể xác nhận yêu cầu gửi OTP.");
-    setSentTo(email);
-    setVerifying(true);
-    setOtp("");
-    setSeconds(60);
+    const signal = request.current?.signal;
+    try {
+      const result = await api.request<{ ok: boolean }>("/auth/register/otp", { method: "POST", body: { email }, signal });
+      if (signal?.aborted) return;
+      if (result?.ok !== true) throw new Error("Không thể xác nhận yêu cầu gửi OTP.");
+      setSentTo(email);
+      setVerifying(true);
+      setOtp("");
+      setSeconds(60);
+    } catch (failure) {
+      if (!signal?.aborted) throw failure;
+    }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -75,25 +87,34 @@ export function LoginPage() {
       return;
     }
     await run(async () => {
-      if (register) {
-        if (!verifying) {
-          if (sentTo === email && seconds > 0) return setVerifying(true);
-          return sendCode();
+      const signal = request.current?.signal;
+      try {
+        if (register) {
+          if (!verifying) {
+            if (sentTo === email && seconds > 0) return setVerifying(true);
+            return sendCode();
+          }
+          await api.request<User>("/auth/register", {
+            method: "POST",
+            body: { full_name: fullName, email, password, otp },
+            signal,
+          });
+          if (signal?.aborted) return;
+          switchStep("login");
+          setEmail(email);
+          setSuccess("Đăng ký thành công. Đăng nhập để tạo dự án cá nhân của bạn.");
         }
-        await api.request<User>("/auth/register", {
+        const session = await api.request<Session>("/auth/login", {
           method: "POST",
-          body: { full_name: fullName, email, password, otp },
+          body: { email, password },
+          signal,
         });
-        switchStep("login");
-        setEmail(email);
-        setSuccess("Đăng ký thành công. Đăng nhập để tạo dự án cá nhân của bạn.");
+        if (signal?.aborted) return;
+        api.setSession(session);
+        navigate(destination, { replace: true });
+      } catch (failure) {
+        if (!signal?.aborted) throw failure;
       }
-      const session = await api.request<Session>("/auth/login", {
-        method: "POST",
-        body: { email, password },
-      });
-      api.setSession(session);
-      navigate(destination, { replace: true });
     });
   }
   return (

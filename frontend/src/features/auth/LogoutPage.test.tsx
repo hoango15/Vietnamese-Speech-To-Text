@@ -60,3 +60,19 @@ it.each([{}, { ok: false }, null])("does not claim logout succeeded for an uncon
   expect(host.querySelector("form")).toBeNull();
   expect(host.querySelector('a[href="/login"]')).not.toBeNull();
 });
+it("does not clear a newer login when an abandoned logout completes", async () => {
+  await mount();
+  let finish!: (response: Response) => void;
+  fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+  await submit();
+  const pending = fetchMock.mock.calls[0] as [string, RequestInit];
+  const sessions: (Session | null)[] = [];
+  api.onSession = value => sessions.push(value);
+  await act(() => root!.render(<p>Logout closed</p>));
+  expect(pending[1].signal?.aborted).toBe(true);
+  const next: Session = { ...session, access_token: "newer-login", user: { ...session.user, user_id: "new-user" } };
+  api.setSession(next);
+  await act(async () => finish(Response.json({ ok: true })));
+  expect(sessions).toEqual([next]);
+  expect(host.textContent).toBe("Logout closed");
+});

@@ -4,12 +4,13 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../shared/api/client";
+import type { User } from "../../shared/types";
 import { NoticeProvider } from "../../shared/ui/NoticeProvider";
 import { LoginPage } from "./LoginPage";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
-const user = {
+const user: User = {
   user_id: "user-1", full_name: "Nguyễn Văn An", email: "an@example.test",
   user_role_code: "MEMBER", is_active: true, created_at: "2026-11-20T00:00:00Z",
 };
@@ -277,4 +278,51 @@ it.each([{}, { ok: false }, null])("keeps recovery data until the server confirm
   expect(request(2)).toEqual({ path: "/api/auth/reset-password", method: "POST", body: {
     email: user.email, otp: "012345", new_password: "NewPassword123",
   } });
+});
+it.each(["login", "registration", "automatic sign-in"] as const)("cancels stale %s work when leaving authentication", async flow => {
+  if (flow === "login") {
+    await mount();
+    await fill('[name="email"]', user.email);
+    await fill('[autocomplete="current-password"]', "TestPassword123");
+  } else {
+    await openOtp("register");
+    await fill('[autocomplete="one-time-code"]', "012345");
+    if (flow === "automatic sign-in") fetchMock.mockResolvedValueOnce(Response.json(user, { status: 201 }));
+  }
+  let finish!: (response: Response) => void;
+  fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+  await submit();
+  const callCount = fetchMock.mock.calls.length;
+  const pending = fetchMock.mock.calls.at(-1) as [string, RequestInit];
+  const sessions: unknown[] = [];
+  api.onSession = value => sessions.push(value);
+  await act(() => root.render(<p>Authentication closed</p>));
+  expect(pending[1].signal?.aborted).toBe(true);
+  const next = { access_token: "newer-login", user: { ...user, user_id: "next-user" } };
+  api.setSession(next);
+  await act(async () => finish(Response.json(flow === "registration" ? user : { access_token: "stale-login", user })));
+  expect(sessions).toEqual([next]);
+  expect(fetchMock).toHaveBeenCalledTimes(callCount);
+  expect(host.textContent).toBe("Authentication closed");
+});
+
+it.each(["code request", "password reset"] as const)("cancels a pending recovery %s when leaving authentication", async stage => {
+  if (stage === "code request") {
+    await mount();
+    await fill('[name="email"]', user.email);
+    await click("Quên mật khẩu");
+  } else {
+    await openOtp("forgot");
+    await fill('[autocomplete="one-time-code"]', "012345");
+    await fill('[name="new_password"]', "NewPassword123");
+    await fill('[name="confirm"]', "NewPassword123");
+  }
+  let finish!: (response: Response) => void;
+  fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+  await submit();
+  const pending = fetchMock.mock.calls.at(-1) as [string, RequestInit];
+  await act(() => root.render(<p>Authentication closed</p>));
+  expect(pending[1].signal?.aborted).toBe(true);
+  await act(async () => finish(Response.json({ ok: true })));
+  expect(host.textContent).toBe("Authentication closed");
 });

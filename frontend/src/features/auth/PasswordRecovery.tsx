@@ -1,6 +1,6 @@
 import { OtpInput } from "./OtpInput";
 import { ArrowLeft, ArrowRight, KeyRound, Mail, ShieldCheck } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../../shared/api/client";
 import { PasswordInput } from "../../shared/ui/PasswordInput";
 import { message } from "../../shared/lib/errors";
@@ -9,6 +9,12 @@ export function PasswordRecovery({ initialEmail, onBack }: {
   initialEmail: string;
   onBack: (email: string, done: boolean) => void;
 }) {
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    request.current = controller;
+    return () => controller.abort();
+  }, []);
   const [email, setEmail] = useState(initialEmail);
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -24,16 +30,18 @@ export function PasswordRecovery({ initialEmail, onBack }: {
 
   async function send() {
     if (busy || seconds) return;
+    const signal = request.current?.signal;
     setError("");
     setBusy(true);
     try {
-      const result = await api.request<{ ok: boolean }>("/auth/forgot-password", { method: "POST", body: { email: email.trim() } });
+      const result = await api.request<{ ok: boolean }>("/auth/forgot-password", { method: "POST", body: { email: email.trim() }, signal });
+      if (signal?.aborted) return;
       if (result?.ok !== true) throw new Error("Không thể xác nhận yêu cầu gửi OTP.");
       setOtp("");
       setSent(true);
       setSeconds(60);
-    } catch (e) { setError(message(e)); }
-    finally { setBusy(false); }
+    } catch (e) { if (!signal?.aborted) setError(message(e)); }
+    finally { if (!signal?.aborted) setBusy(false); }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -46,15 +54,17 @@ export function PasswordRecovery({ initialEmail, onBack }: {
       setError("Mật khẩu xác nhận chưa khớp.");
       return;
     }
+    const signal = request.current?.signal;
     setBusy(true);
     setError("");
     try {
       const result = await api.request<{ ok: boolean }>("/auth/reset-password", { method: "POST",
-        body: { email: email.trim(), otp, new_password: password } });
+        body: { email: email.trim(), otp, new_password: password }, signal });
+      if (signal?.aborted) return;
       if (result?.ok !== true) throw new Error("Không thể xác nhận việc đặt lại mật khẩu. Vui lòng thử lại.");
       onBack(email.trim(), true);
-    } catch (e) { setError(message(e)); }
-    finally { setBusy(false); }
+    } catch (e) { if (!signal?.aborted) setError(message(e)); }
+    finally { if (!signal?.aborted) setBusy(false); }
   }
 
   return <form className="auth-form recovery-form" onSubmit={submit}>

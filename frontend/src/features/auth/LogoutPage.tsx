@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../../shared/api/client";
 import { message } from "../../shared/lib/errors";
@@ -6,6 +6,12 @@ import { ErrorBox } from "../../shared/ui/components";
 import { useAuth } from "./AuthProvider";
 
 export function LogoutPage() {
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    request.current = controller;
+    return () => controller.abort();
+  }, []);
   const { user } = useAuth();
   const location = useLocation(), navigate = useNavigate();
   const [busy, setBusy] = useState(false), [done, setDone] = useState(false), [error, setError] = useState("");
@@ -14,12 +20,15 @@ export function LogoutPage() {
   async function logout(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
+    const signal = request.current?.signal;
     setBusy(true); setError("");
     try {
-      const result = await api.request<{ ok: boolean } | undefined>("/auth/logout", { method: "POST" });
+      const result = await api.request<{ ok: boolean } | undefined>("/auth/logout", { method: "POST", signal });
+      if (signal?.aborted) return;
       if (result !== undefined && result?.ok !== true) throw new Error("Không thể xác nhận đăng xuất. Vui lòng thử lại.");
     } catch (reason) {
-      setError(message(reason)); setBusy(false); return;
+      if (!signal?.aborted) { setError(message(reason)); setBusy(false); }
+      return;
     }
     api.setSession(null);
     setDone(true); setBusy(false);
