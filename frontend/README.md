@@ -29,7 +29,7 @@ npm run build
 - `src/features/projects/components/ProjectCards.tsx`: thẻ dự án với trạng thái, tiến độ, ngày cập nhật và số thành viên.
 - `src/features/projects/`: project lists, create/edit settings, overview, membership, ownership transfer and trash/restore/permanent deletion. See [project workflows, permissions and API requirements](docs/PROJECTS.md).
 - `src/features/projects/media/`: source preview, resilient chunk/batch uploads, browser recording and optional processing with confirmed checkout handoffs. See [upload, recording and API requirements](docs/UPLOADS.md).
-- `src/features/projects/jobs/`: tiến độ, thời gian, các giai đoạn, hủy/thử lại, lịch sử và kết quả riêng của từng tác vụ.
+- `src/features/projects/jobs/`: progress, cancel/retry, automatically refreshed history and versioned results with source timestamps. See [processing choices, history and API requirements](docs/PROCESSING.md).
 - `src/features/projects/exports/`: xuất tệp và phụ đề video.
 - `src/features/projects/bookmarks/`: dấu mốc và ghi chú cá nhân theo từng tệp âm thanh/video; tạo, sửa, xóa và tua đến thời điểm đã lưu.
 - `src/features/projects/ocr/`: xem, chỉnh sửa và lịch sử OCR theo từng tệp ảnh; lưu theo revision và bảo vệ bản nháp.
@@ -71,7 +71,7 @@ Dấu mốc dùng `GET /api/projects/{id}/bookmarks?media_file_id={media_id}`, `
 
 Tab **Lịch sử xử lý** giữ bộ lọc tên tệp/mã tác vụ, trạng thái và trang trong URL. Tác vụ thành công có nút **Xem kết quả tác vụ**; bản ghi, OCR, biên bản và tệp tải xuống lấy từ lần xử lý đó, không thay bằng nguồn đang được chọn. Đây là màn hình đọc kết quả. Chỉnh sửa transcript, OCR và biên bản nằm trong các tab **Bản ghi**, **OCR** và **Biên bản**.
 
-Xử lý dùng `GET /api/system/capabilities`, `GET/POST /api/projects/{id}/jobs`, `GET /api/jobs/{id}`, `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/retry` và `GET /api/jobs/{id}/results`. Khi máy chủ yêu cầu thanh toán, giao diện hiển thị lỗi API; màn hình thanh toán được đưa lên riêng ở mục 17.
+Xử lý dùng `GET /api/system/capabilities`, `GET/POST /api/projects/{id}/jobs`, `GET /api/jobs/{id}`, `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/retry` và `GET /api/jobs/{id}/results`. Khi cần thanh toán, bảng xử lý chuyển các tùy chọn sang màn hình báo giá và xác nhận. Xem [luồng xử lý và điều kiện API](docs/PROCESSING.md).
 
 Nếu mở đường dẫn được bảo vệ khi chưa đăng nhập, ứng dụng chuyển tới `/login` và trở lại đúng đường dẫn, tham số và phần neo sau khi xác thực. Liên kết quản trị chỉ hiện theo vai trò; đường dẫn quản trị không phù hợp hiển thị từ chối truy cập. Đây là kiểm soát giao diện; API vẫn phải kiểm tra quyền ở máy chủ.
 
