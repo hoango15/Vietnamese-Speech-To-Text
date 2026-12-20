@@ -16,7 +16,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await act(() => root.unmount());
   document.body.innerHTML = ""; localStorage.clear(); api.setSession(null); vi.unstubAllGlobals();
 });
-async function mount(kind: Project["project_type"] = "VIDEO", maxBytes = 1024) {
+async function mount(kind: Project["project_type"] = "VIDEO", maxBytes = 1024, details: Partial<Project> = {}) {
   let offset = 0, count = 0, size = 0;
   const requests: Request[] = [], completed = vi.fn(), onUploading = vi.fn();
   vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
@@ -32,7 +32,7 @@ async function mount(kind: Project["project_type"] = "VIDEO", maxBytes = 1024) {
   api.setSession(null);
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host); roots.push(root);
-  await act(() => root.render(<NoticeProvider><UploadPanel project={{ ...project, project_type: kind }} canChangeSource={() => true} onComplete={completed} onUploading={onUploading} /></NoticeProvider>));
+  await act(() => root.render(<NoticeProvider><UploadPanel project={{ ...project, project_type: kind, ...details }} canChangeSource={() => true} onComplete={completed} onUploading={onUploading} /></NoticeProvider>));
   return { host, requests, completed, onUploading };
 }
 function button(host: HTMLElement, text: string) {
@@ -178,4 +178,74 @@ it("removes a discarded recording from the pending upload", async () => {
   await act(() => button(host, "Bỏ bản thu").click());
   expect(button(host, "Tải lên").disabled).toBe(true);
   expect(requests.some(item => item.url === "/api/uploads/init")).toBe(false);
+});
+
+it.each([{ can_edit: false }, { deleted_at: '2026-12-01' }])("does not expose upload or microphone controls without active edit permission: %j", async details => {
+  browserRecording(); const { host, requests } = await mount('AUDIO', 1024, details);
+  expect(host.querySelector('input[type="file"]')).toBeNull();
+  expect(host.querySelector('.recording-panel')).toBeNull();
+  expect(requests.some(item => item.url === '/api/uploads/init')).toBe(false);
+});
+it.each(['"unexpected"', '{"id":"broken"}', '[]'])("ignores invalid saved upload metadata %s", async metadata => {
+  localStorage.setItem('thanh-am-upload:undefined:p1', metadata);
+  const { host, requests } = await mount();
+  await select(host, [new File(['clip'], 'hop.mp4', { type: 'video/mp4' })]);
+  expect(button(host, 'Tải lên').disabled).toBe(false);
+  await act(() => button(host, 'Tải lên').click());
+  expect(requests.filter(item => item.url === '/api/uploads/init')).toHaveLength(1);
+});
+it("creates only one upload session for simultaneous start clicks", async () => {
+  const { host, requests } = await mount(); const original = globalThis.fetch;
+  const finishes: (() => void)[] = [];
+  vi.stubGlobal('fetch', (url: string, options: RequestInit = {}) => url === '/api/uploads/init'
+    ? new Promise<Response>(resolve => { finishes.push(() => { void original(url, options).then(resolve); }); }) : original(url, options));
+  await select(host, [new File(['clip'], 'hop.mp4', { type: 'video/mp4' })]);
+  await act(() => { const start = button(host, 'Tải lên'); start.click(); start.click(); });
+  const pendingCount = finishes.length;
+  await act(async () => { for (const finish of finishes) finish(); });
+  expect(pendingCount).toBe(1); expect(requests.filter(item => item.url === '/api/uploads/init')).toHaveLength(1);
+});
+it("ignores a late initialization response after leaving the upload panel", async () => {
+  const { host, completed } = await mount(); const original = globalThis.fetch; let finish!: () => void; let chunks = 0;
+  vi.stubGlobal('fetch', (url: string, options: RequestInit = {}) => {
+    if (url === '/api/uploads/init') return new Promise<Response>(resolve => { finish = () => resolve(Response.json({ upload_id: 'late', uploaded_size_bytes: 0, expected_size_bytes: 4, upload_status_code: 'INITIATED' })); });
+    if (options.method === 'PATCH') chunks++;
+    return original(url, options);
+  });
+  await select(host, [new File(['clip'], 'hop.mp4', { type: 'video/mp4' })]);
+  await act(() => button(host, 'Tải lên').click());
+  await act(() => roots.pop()!.unmount()); await act(async () => finish());
+  expect(localStorage.length).toBe(0); expect(chunks).toBe(0); expect(completed).not.toHaveBeenCalled();
+});
+it("ignores a late completion after leaving and keeps metadata for authoritative resume", async () => {
+  const { host, completed } = await mount(); const original = globalThis.fetch; let finish!: () => void;
+  vi.stubGlobal('fetch', (url: string, options: RequestInit = {}) => url.endsWith('/complete')
+    ? new Promise<Response>(resolve => { finish = () => resolve(Response.json({ media_file_id: 'late', project_id: 'p1' })); }) : original(url, options));
+  await select(host, [new File(['clip'], 'hop.mp4', { type: 'video/mp4' })]);
+  await act(() => button(host, 'Tải lên').click()); expect(localStorage.length).toBe(1);
+  await act(() => roots.pop()!.unmount()); await act(async () => finish());
+  expect(completed).not.toHaveBeenCalled(); expect(localStorage.length).toBe(1);
+});
+it.each(['EXPIRED', 'FAILED', 'CANCELED'])("restarts a terminal %s session without trapping the selected file", async status => {
+  const file = new File(['clip'], 'hop.mp4', { type: 'video/mp4', lastModified: 123 });
+  localStorage.setItem('thanh-am-upload:undefined:p1', JSON.stringify({ id: 'old', name: file.name, size: 4, lastModified: 123 }));
+  const { host, requests } = await mount(); const original = globalThis.fetch;
+  vi.stubGlobal('fetch', (url: string, options: RequestInit = {}) => url === '/api/uploads/old'
+    ? Promise.resolve(Response.json({ upload_id: 'old', uploaded_size_bytes: 0, expected_size_bytes: 4, upload_status_code: status })) : original(url, options));
+  await select(host, [file]); await act(() => button(host, 'Tiếp tục').click());
+  expect(localStorage.length).toBe(0); expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/đóng|hết hạn/);
+  await act(() => button(host, 'Tải lên').click());
+  expect(requests.filter(item => item.url === '/api/uploads/init')).toHaveLength(1);
+});
+it("retains resumable data when cancellation fails", async () => {
+  const { host } = await mount(); const original = globalThis.fetch;
+  vi.stubGlobal('fetch', (url: string, options: RequestInit = {}) => {
+    if (options.method === 'PATCH') return new Promise<Response>((_resolve, reject) => options.signal!.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')), { once: true }));
+    if (options.method === 'DELETE') return Promise.resolve(Response.json({ detail: 'Không thể hủy phiên' }, { status: 503 }));
+    return original(url, options);
+  });
+  await select(host, [new File(['clip'], 'hop.mp4', { type: 'video/mp4' })]);
+  await act(() => button(host, 'Tải lên').click()); await act(() => button(host, 'Hủy phiên').click());
+  expect(localStorage.length).toBe(1); expect(button(host, 'Tiếp tục').disabled).toBe(false);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Không thể hủy phiên');
 });

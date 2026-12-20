@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FolderOpen, Pause, UploadCloud, X } from "lucide-react";
 import { api } from "../../../shared/api/client";
-import { uploadChunks } from "./upload";
+import { uploadChunks, UploadSessionClosedError } from "./upload";
 import type { Capabilities, Media, Project, Upload } from "../../../shared/types";
 import { bytes } from "../../../shared/lib/format";
 import { ErrorBox } from "../../../shared/ui/components";
@@ -41,7 +41,10 @@ export function UploadPanel({
     key = `thanh-am-upload:${user?.user_id}:${project.project_id}`,
     [saved, setSaved] = useState<SavedUpload | null>(() => {
       try {
-        return JSON.parse(localStorage.getItem(key) ?? "null");
+        const value = JSON.parse(localStorage.getItem(key) ?? "null");
+        return value && typeof value.id === "string" && value.id.length > 0 &&
+          typeof value.name === "string" && Number.isSafeInteger(value.size) && value.size > 0 &&
+          Number.isFinite(value.lastModified) && value.lastModified >= 0 ? value as SavedUpload : null;
       } catch {
         return null;
       }
@@ -57,6 +60,7 @@ export function UploadPanel({
     [recordingActive, setRecordingActive] = useState(false),
     [savedRecording, setSavedRecording] = useState<File | null>(null),
     controller = useRef<AbortController | null>(null),
+    active = useRef(true), pending = useRef(false), cancelPending = useRef(false),
     input = useRef<HTMLInputElement>(null),
     notice = useNotice();
   const busy = uploading || canceling;
@@ -67,7 +71,7 @@ export function UploadPanel({
     : project.project_type === "LECTURE" ? ["video/", "audio/"]
     : ["video/", "audio/", "image/"];
   const extensions = Object.keys(mimeTypes).filter(extension => prefixes.some(prefix => mimeTypes[extension].startsWith(prefix)));
-  useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => { active.current = true; return () => { active.current = false; controller.current?.abort(); }; }, []);
   useEffect(() => {
     onUploading(busy);
     return () => onUploading(false);
@@ -82,7 +86,7 @@ export function UploadPanel({
   }
   function choose(files: ArrayLike<File> | null) {
     const file = files?.[0];
-    if (!file || busy || recordingActive) return false;
+    if (!file || busy || recordingActive || !project.can_edit || project.deleted_at) return false;
     if (
       saved &&
       (saved.name !== file.name ||
@@ -114,7 +118,7 @@ export function UploadPanel({
     }
   }
   async function start() {
-    if (!file || busy || recordingActive) return;
+    if (!file || busy || pending.current || cancelPending.current || recordingActive || !project.can_edit || project.deleted_at) return;
     if (!canChangeSource()) {
       setError(
         "Hãy lưu hoặc bỏ các chỉnh sửa nội dung trước khi thay đổi tệp nguồn.",
@@ -135,8 +139,10 @@ export function UploadPanel({
       setError("Chọn tệp video, âm thanh hoặc hình ảnh được hỗ trợ.");
       return;
     }
+    pending.current = true;
     setBusy(true);
-    controller.current = new AbortController();
+    const request = new AbortController();
+    controller.current = request;
     const batch = [file, ...remaining];
     try {
       for (let index = 0; index < batch.length; index++) {
@@ -157,8 +163,9 @@ export function UploadPanel({
               mime_type: mime,
               expected_size_bytes: file.size,
             },
-            signal: controller.current.signal,
+            signal: request.signal,
           });
+          request.signal.throwIfAborted();
           session = {
             id: created.upload_id,
             name: file.name,
@@ -171,15 +178,16 @@ export function UploadPanel({
           api,
           session.id,
           file,
-          controller.current.signal,
+          request.signal,
           setProgress,
         );
-        controller.current.signal.throwIfAborted();
+        request.signal.throwIfAborted();
         setStatus("Đang hoàn tất tệp: " + file.name);
         await api.request<Media>(`/uploads/${session.id}/complete`, {
           method: "POST",
-          signal: controller.current.signal,
+          signal: request.signal,
         });
+        request.signal.throwIfAborted();
         persist(null);
         setSavedRecording(file);
         setFile(batch[index + 1] ?? null);
@@ -190,20 +198,27 @@ export function UploadPanel({
         notice("Đã tải tệp lên.");
       }
     } catch (error) {
+      if (!active.current) return;
+      if (error instanceof UploadSessionClosedError) persist(null);
       if ((error as Error).name === "AbortError") setStatus("Đã tạm dừng");
       else { setStatus("Tải lên thất bại"); setError(message(error)); }
     } finally {
-      setBusy(false);
+      pending.current = false;
+      if (active.current) setBusy(false);
     }
   }
   async function cancel() {
-    if (canceling) return;
+    if (cancelPending.current) return;
+    cancelPending.current = true;
     controller.current?.abort();
+    const request = new AbortController();
+    controller.current = request;
     setCanceling(true);
     setStatus("Đang hủy phiên…");
     try {
       if (saved)
-        await api.request("/uploads/" + saved.id, { method: "DELETE" });
+        await api.request("/uploads/" + saved.id, { method: "DELETE", signal: request.signal });
+      request.signal.throwIfAborted();
       persist(null);
       setFile(null);
       setRemaining([]);
@@ -211,12 +226,15 @@ export function UploadPanel({
       setError("");
       setStatus("Đã hủy phiên");
     } catch (error) {
+      if (!active.current) return;
       setError(message(error));
       setStatus("Hủy phiên thất bại");
     } finally {
-      setCanceling(false);
+      cancelPending.current = false;
+      if (active.current) setCanceling(false);
     }
   }
+  if (!project.can_edit || project.deleted_at) return null;
   return (
     <div className="card upload-card">
       {project.can_edit && project.project_type !== "VIDEO" && project.project_type !== "IMAGE" && <RecordingPanel
