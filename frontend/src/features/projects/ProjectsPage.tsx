@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Pencil, Plus, Search, Trash2, Users } from "lucide-react";
 import { api } from "../../shared/api/client";
@@ -30,6 +30,10 @@ export function ProjectsPage({ personal = false }: { personal?: boolean }) {
     [params, setParams] = useSearchParams(),
     [modal, setModal] = useState(false),
     [editing, setEditing] = useState<Project>();
+  const active = useRef(true);
+  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
+  const latestQuery = useRef(params.toString());
+  latestQuery.current = params.toString();
   const q = params.get("q") ?? "",
     scope = personal ? "PERSONAL" : params.get("scope") ?? "",
     companyId = personal ? "" : params.get("company_id") ?? "",
@@ -55,6 +59,17 @@ export function ProjectsPage({ personal = false }: { personal?: boolean }) {
       ? a.project_title.localeCompare(b.project_title, "vi")
       : b.updated_at.localeCompare(a.updated_at),
   );
+  function reloadAfterRemoval() {
+    if (!active.current) return;
+    const lastPage = Math.max(1, Math.ceil(((data?.total ?? 1) - 1) / 20));
+    // A completed mutation must not replace filters changed while it was pending.
+    if (page > lastPage && latestQuery.current === params.toString()) setParams(current => {
+      const next = new URLSearchParams(current);
+      next.set("page", String(lastPage));
+      return next;
+    });
+    reload();
+  }
   return (
     <>
       <PageTitle
@@ -183,7 +198,7 @@ export function ProjectsPage({ personal = false }: { personal?: boolean }) {
                   <td>
                     <div className="row-actions">
                       {project.can_invite && !deleted && <Link className="button secondary small" to={`/projects/${project.project_id}?tab=members`}><Users size={15} />Quản lý thành viên</Link>}
-                      {project.can_manage &&
+                      {project.can_manage && (!deleted || !project.is_project_manager) &&
                         (deleted ? (
                           <>
                             <button
@@ -195,12 +210,19 @@ export function ProjectsPage({ personal = false }: { personal?: boolean }) {
                                     `/projects/${project.project_id}/restore`,
                                     { method: "POST" },
                                   );
-                                  reload();
+                                  reloadAfterRemoval();
                                 }, "Đã khôi phục dự án.")
                               }
                             >
                               Khôi phục
                             </button>
+                            <button className="button secondary small danger" disabled={action.busy} onClick={() => {
+                              if (!confirm(`Xóa vĩnh viễn “${project.project_title}” và toàn bộ nội dung? Bạn sẽ không thể khôi phục sau khi xóa.`)) return;
+                              action.run(async () => {
+                                await api.request(`/projects/${project.project_id}/trash`, { method: "DELETE" });
+                                reloadAfterRemoval();
+                              }, "Đã xóa vĩnh viễn dự án.");
+                            }}>Xóa vĩnh viễn</button>
                             {user?.user_role_code === "ADMIN" && (
                               <button
                                 className="button secondary small"
@@ -224,7 +246,7 @@ export function ProjectsPage({ personal = false }: { personal?: boolean }) {
                                       `/projects/${project.project_id}/restore`,
                                       { method: "POST" },
                                     );
-                                    reload();
+                                    reloadAfterRemoval();
                                   }, "Đã chuyển quyền quản lý và khôi phục dự án.");
                                 }}
                               >
@@ -241,7 +263,7 @@ export function ProjectsPage({ personal = false }: { personal?: boolean }) {
                             >
                               <Pencil size={17} />
                             </button>
-                            <button
+{!project.is_project_manager && <button
                               className="icon-button danger"
                               aria-label={"Xóa " + project.project_title}
                               disabled={action.busy}
@@ -256,12 +278,12 @@ export function ProjectsPage({ personal = false }: { personal?: boolean }) {
                                       "/projects/" + project.project_id,
                                       { method: "DELETE" },
                                     );
-                                    reload();
+                                    reloadAfterRemoval();
                                   }, "Đã chuyển vào thùng rác.");
                               }}
                             >
                               <Trash2 size={17} />
-                            </button>
+                            </button>}
                           </>
                         ))}
                     </div>

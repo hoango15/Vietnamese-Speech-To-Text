@@ -287,3 +287,86 @@ it("shows deletion errors without removing the project from the list", async () 
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("Không thể xóa dự án");
   expect(host.querySelector("tbody")?.textContent).toContain(project.project_title);
 });
+
+it("keeps delegated managers able to edit and manage members without deleting the project", async () => {
+  await mount('/projects', () => Response.json({ items: [{ ...project, can_invite: true, is_project_manager: true }], total: 1 }), { ...session.user, user_role_code: 'MEMBER' });
+  expect(host.querySelector('[aria-label="Sửa Cuộc họp sản phẩm"]')).not.toBeNull();
+  expect(host.querySelector('a[href="/projects/project?tab=members"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label="Xóa Cuộc họp sản phẩm"]')).toBeNull();
+});
+it.each(['DELETE', 'POST'])("returns to a populated page after the last project is removed by %s", async method => {
+  let removed = false; const pages: string[] = [];
+  vi.stubGlobal('confirm', () => true);
+  const trash = method === 'POST';
+  await mount(`/projects?page=2&q=meeting&scope=PERSONAL&sort=title&deleted=${trash}`, (url, options) => {
+    if (options.method === method) { removed = true; return Response.json(method === 'POST' ? project : { ok: true }); }
+    if (!url.startsWith('/api/projects?')) return Response.json({ items: [], total: 0 });
+    const query = new URL(url, 'http://local').searchParams; pages.push(query.get('page')!);
+    return Response.json({ items: removed && query.get('page') === '2' ? [] : [{ ...project, deleted_at: trash ? '2026-12-01' : null }], total: removed ? 20 : 21 });
+  });
+  await act(() => (trash ? button('Khôi phục') : host.querySelector<HTMLButtonElement>('[aria-label="Xóa Cuộc họp sản phẩm"]')!).click());
+  expect(pages.at(-1)).toBe('1');
+  expect(window.location.search).toContain('q=meeting'); expect(window.location.search).toContain('scope=PERSONAL');
+  expect(window.location.search).toContain('sort=title'); expect(host.querySelector('tbody')).not.toBeNull();
+});
+it("permanently deletes only a confirmed trashed project and repairs pagination", async () => {
+  let purged = false; const mutations: { url: string; method: string }[] = [];
+  const confirmation = vi.fn(() => true); vi.stubGlobal('confirm', confirmation);
+  await mount('/projects?deleted=true&page=2&q=meeting', (url, options) => {
+    if (options.method === 'DELETE') { mutations.push({ url, method: options.method }); purged = true; return Response.json({ ok: true }); }
+    if (!url.startsWith('/api/projects?')) return Response.json({ items: [], total: 0 });
+    const page = new URL(url, 'http://local').searchParams.get('page');
+    return Response.json({ items: purged && page === '2' ? [] : [{ ...project, deleted_at: '2026-12-01' }], total: purged ? 20 : 21 });
+  });
+  await act(() => button('Xóa vĩnh viễn').click());
+  expect(confirmation.mock.calls.length).toBe(1);
+  expect(mutations).toEqual([{ url: '/api/projects/project/trash', method: 'DELETE' }]);
+  expect(window.location.search).toContain('page=1'); expect(window.location.search).toContain('q=meeting');
+  expect(host.querySelector('tbody')).not.toBeNull();
+});
+it("keeps a trashed project when permanent deletion is declined", async () => {
+  const mutations: string[] = []; vi.stubGlobal('confirm', () => false);
+  await mount('/projects?deleted=true', (url, options) => {
+    if (options.method === 'DELETE') mutations.push(url);
+    return Response.json({ items: [{ ...project, deleted_at: '2026-12-01' }], total: 1 });
+  });
+  await act(() => button('Xóa vĩnh viễn').click());
+  expect(mutations).toEqual([]); expect(host.querySelector('tbody')?.textContent).toContain(project.project_title);
+});
+it("keeps a failed permanent deletion visible with its server error", async () => {
+  vi.stubGlobal('confirm', () => true);
+  await mount('/projects?deleted=true', (url, options) => options.method === 'DELETE'
+    ? Response.json({ detail: 'Hãy hủy tác vụ đang chạy' }, { status: 409 })
+    : Response.json({ items: [{ ...project, deleted_at: '2026-12-01' }], total: 1 }));
+  await act(() => button('Xóa vĩnh viễn').click());
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Hãy hủy tác vụ đang chạy');
+  expect(host.querySelector('tbody')?.textContent).toContain(project.project_title);
+});
+it("does not overwrite newer list filters after an earlier deletion finishes", async () => {
+  let finish!: () => void; vi.stubGlobal('confirm', () => true);
+  await mount('/projects?page=2&q=old', (url, options) => options.method === 'DELETE'
+    ? new Promise(resolve => { finish = () => resolve(Response.json({ ok: true })); })
+    : Response.json({ items: [project], total: 21 }));
+  await act(() => host.querySelector<HTMLButtonElement>('[aria-label="Xóa Cuộc họp sản phẩm"]')!.click());
+  await change(host.querySelector('[aria-label="Tìm kiếm dự án"]')!, 'new');
+  await act(async () => finish());
+  expect(new URLSearchParams(window.location.search).get('q')).toBe('new');
+  expect(new URLSearchParams(window.location.search).get('page')).toBe('1');
+});
+it("does not offer permanent deletion for active projects or projects without management access", async () => {
+  await mount('/projects?deleted=true', () => Response.json({ items: [{ ...project, can_manage: false, can_edit: false, deleted_at: '2026-12-01' }], total: 1 }));
+  expect([...host.querySelectorAll('button')].some(item => item.textContent === 'Xóa vĩnh viễn')).toBe(false);
+});it("does not return to a departed list when a project deletion completes", async () => {
+  let finish!: () => void; vi.stubGlobal('confirm', () => true);
+  await mount('/projects?page=2', (url, options) => {
+    if (options.method === 'DELETE') return new Promise(resolve => { finish = () => resolve(Response.json({ ok: true })); });
+    if (url === '/api/projects/project') return Response.json(project);
+    return Response.json({ items: url.startsWith('/api/projects?') ? [project] : [], total: 21 });
+  });
+  await act(() => host.querySelector<HTMLButtonElement>('[aria-label="Xóa Cuộc họp sản phẩm"]')!.click());
+  await act(() => host.querySelector<HTMLAnchorElement>('.table-project')!.click());
+  expect(window.location.pathname).toBe('/projects/project');
+  await act(async () => finish());
+  expect(window.location.pathname).toBe('/projects/project');
+  expect(window.location.search).not.toContain('page=1');
+});
