@@ -4,6 +4,8 @@ import { useAction } from "../../../shared/hooks/useAction";
 import { useResource } from "../../../shared/hooks/useResource";
 import { Empty, ErrorBox, Loading, Modal } from "../../../shared/ui/components";
 import { time } from "../../../shared/lib/format";
+import { downloadMinutes } from "../minutes/downloadMinutes";
+import { TopicCards } from "../minutes/TopicCards";
 
 export function JobResults({ job, onClose }: { job: Job; onClose: () => void }) {
   const resource = useResource<{
@@ -30,14 +32,12 @@ export function JobResults({ job, onClose }: { job: Job; onClose: () => void }) 
       {value.ocr && <pre className="preview-text">{value.ocr.document_text}</pre>}
       {value.minutes && <>
         <h3>{value.minutes.meeting_title}</h3>
+        <button className="button secondary small" disabled={action.busy} onClick={() => action.run(() => downloadMinutes(value.minutes!))}>Tải biên bản Word</button>
         <p className="muted small-text">Biên bản dựa trên bản ghi phiên bản {value.minutes.transcript_version_no}.</p>
         {value.transcript && value.minutes.transcript_id !== value.transcript.transcript_id &&
           <p className="provider-note">Bản ghi đã thay đổi sau khi tạo biên bản. Nội dung biên bản cần được rà soát.</p>}
         <p className="preview-text">{value.minutes.summary_text}</p>
-        <h4>Chủ đề chính</h4>
-        {value.minutes.topics.length ? value.minutes.topics.map((topic, index) => <div key={index}>
-          <strong>{topic.topic_title}</strong><p className="preview-text">{topic.topic_summary}</p>
-        </div>) : <p>Chưa xác định</p>}
+        <TopicCards minutes={value.minutes} canEdit={false} seek={() => undefined} onChange={() => undefined} />
         <h4>Quyết định</h4>
         {value.minutes.decisions.length ? <ul>{value.minutes.decisions.map((decision, index) =>
           <li key={index}>{decision.decision_text}</li>)}</ul> : <p>Chưa xác định</p>}

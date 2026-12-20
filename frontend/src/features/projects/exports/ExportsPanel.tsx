@@ -1,3 +1,4 @@
+import { useFilters } from "../../../shared/ui/ListFilters";
 import { useEffect, useState } from "react";
 import { ArrowDownToLine, Eye, RefreshCw, Trash2 } from "lucide-react";
 import { api } from "../../../shared/api/client";
@@ -9,6 +10,7 @@ import { useResource } from "../../../shared/hooks/useResource";
 import { VietsubPanel } from "./VietsubPanel";
 
 export function ExportsPanel({ project, media }: { project: Project; media?: Media }) {
+  const view = useFilters([["file_name","Tên tệp"],["export_kind_code","Định dạng"],["file_size_bytes","Dung lượng (MiB)",1048576],["created_at","Ngày tạo","date"]]);
   const resource = useResource<List<ExportFile>>(
       `/projects/${project.project_id}/exports${media ? "?media_file_id=" + encodeURIComponent(media.media_file_id) : ""}`,
     ),
@@ -135,18 +137,19 @@ export function ExportsPanel({ project, media }: { project: Project; media?: Med
         </form>
       )}
       <h3 className="export-list-title">Tệp đã xuất</h3>
+      {view.filters}
       {resource.error ? (
         <ErrorBox error={resource.error} retry={resource.reload} />
       ) : resource.loading ? (
         <Loading />
-      ) : !resource.data?.items.length ? (
+      ) : !resource.data?.items.some(view.matches) ? (
         <Empty
           title="Chưa có tệp xuất"
           description="Chọn nội dung và định dạng để tạo tệp đầu tiên."
         />
       ) : (
         <div className="export-list">
-          {resource.data.items.map((file) => (
+          {resource.data.items.filter(view.matches).map((file) => (
             <div className="export-item" key={file.export_file_id}>
               <div className="export-kind">{file.export_kind_code}</div>
               <div className="grow">
@@ -200,7 +203,7 @@ export function ExportsPanel({ project, media }: { project: Project; media?: Med
                     aria-label={"Xóa " + file.file_name}
                     disabled={action.busy}
                     onClick={() => {
-                      if (confirm("Xóa tệp xuất này?"))
+                      if (confirm("Chuyển tệp xuất vào thùng rác của Kho tệp?"))
                         action.run(async () => {
                           await api.request("/exports/" + file.export_file_id, {
                             method: "DELETE",

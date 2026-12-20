@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { FileText, History, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
+import { Download, FileText, History, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import { api } from "../../../shared/api/client";
 import type { Capabilities, List, Minutes, Project } from "../../../shared/types";
 import { date } from "../../../shared/lib/format";
@@ -7,6 +7,7 @@ import { Empty, ErrorBox, Loading, Modal } from "../../../shared/ui/components";
 import { useAction } from "../../../shared/hooks/useAction";
 import { useResource } from "../../../shared/hooks/useResource";
 import { SourceLink } from "./SourceLink";
+import { downloadMinutes } from "./downloadMinutes";
 import "./minutes.css";
 
 export function MinutesEditor({
@@ -137,6 +138,9 @@ export function MinutesEditor({
           </p>
         </div>
         <div className="row-actions">
+          {value && <button type="button" className="button secondary small" onClick={() => action.run(() => downloadMinutes(value))}>
+            <Download size={15} /> Tải Word
+          </button>}
           <button
             className="icon-button"
             aria-label="Lịch sử biên bản"
