@@ -6,6 +6,7 @@ import { Avatar, ErrorBox, Loading, Status } from "../../../shared/ui/components
 import { useAction } from "../../../shared/hooks/useAction";
 import { useAuth } from "../../auth/AuthProvider";
 import { useResource } from "../../../shared/hooks/useResource";
+import { TransferOwnerDialog } from "./TransferOwnerDialog";
 import "./members.css";
 
 export function MembersPanel({ project, onChanged }: { project: Project; onChanged?: () => void }) {
@@ -14,6 +15,7 @@ export function MembersPanel({ project, onChanged }: { project: Project; onChang
     ),
     { user } = useAuth(),
     action = useAction(),
+    [transfer, setTransfer] = useState(false),
     [email, setEmail] = useState("");
   const canInvite = project.can_invite ?? (project.can_manage && project.project_scope !== "PERSONAL");
   const companyUsers = useResource<List<Pick<User, "user_id" | "email" | "full_name">>>(
@@ -34,7 +36,7 @@ export function MembersPanel({ project, onChanged }: { project: Project; onChang
               : "Quyền chỉnh sửa và quyền chỉ xem được áp dụng cho toàn bộ nội dung."}
           </p>
         </div>
-
+        {admin && project.can_manage && <button className="button secondary small" disabled={action.busy} onClick={() => setTransfer(true)}>Chuyển quản lý</button>}
       </div>
       <div className="owner-row">
         <Avatar name={project.owner_name} />
@@ -66,7 +68,7 @@ export function MembersPanel({ project, onChanged }: { project: Project; onChang
                   action.run(async () => {
                     await api.request(`/projects/${project.project_id}/members`, { method: "POST", body: { email: member.email, permission } });
                     resource.reload();
-                    onChanged?.();
+              onChanged?.();
                   }, "Đã cập nhật quyền thành viên.");
                 }}>
                 {admin && member.user_role_code === "MEMBER" && <option value="PROJECT_MANAGER">Quản lý dự án</option>}
@@ -90,7 +92,7 @@ export function MembersPanel({ project, onChanged }: { project: Project; onChang
                           { method: "DELETE" },
                         );
                         resource.reload();
-                    onChanged?.();
+                        onChanged?.();
                       }, "Đã gỡ thành viên.");
                   }}
                 >
@@ -121,7 +123,7 @@ export function MembersPanel({ project, onChanged }: { project: Project; onChang
               form.reset();
               setEmail("");
               resource.reload();
-                    onChanged?.();
+              onChanged?.();
             }, "Đã thêm hoặc cập nhật thành viên.");
           }}
         >
@@ -162,6 +164,9 @@ export function MembersPanel({ project, onChanged }: { project: Project; onChang
           </div>
         </form>
       )}
+      {transfer && admin && project.can_manage && <TransferOwnerDialog project={project} onClose={() => setTransfer(false)} onTransferred={() => {
+        setTransfer(false); resource.reload(); onChanged?.();
+      }} />}
     </div>
   );
 }

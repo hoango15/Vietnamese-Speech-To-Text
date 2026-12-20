@@ -18,7 +18,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await act(() => root.unmount());
   document.body.innerHTML = ""; vi.unstubAllGlobals(); requests = []; fails = false; delegated = false; permission = "EDITOR";
 });
-async function mount(canInvite = true, scope: "PERSONAL" | "TEAM" = "TEAM", role: Role = "MANAGER") {
+async function mount(canInvite = true, scope: "PERSONAL" | "TEAM" = "TEAM", role: Role = "COMPANY_OWNER") {
   vi.stubGlobal("confirm", () => true);
   vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
     const method = options.method ?? "GET", body = options.body ? JSON.parse(options.body as string) : null;
@@ -102,4 +102,14 @@ it("allows delegated managers to invite by email without exposing company accoun
   expect(host.querySelector('form')).not.toBeNull();
   expect(host.querySelector('option[value="PROJECT_MANAGER"]')).toBeNull();
   expect(requests.some(r => r.path.startsWith("/api/users/lookup"))).toBe(false);
+});
+
+it("offers ownership transfer only to ADMIN and does not load account lists before opening it", async () => {
+  const host = await mount(true, "TEAM", "ADMIN");
+  expect([...host.querySelectorAll('button')].some(button => button.textContent === 'Chuyển quản lý')).toBe(true);
+  expect(requests.some(r => r.path.startsWith('/api/users?'))).toBe(false);
+});
+it.each<Role>(["COMPANY_OWNER", "MEMBER", "VIEWER"])("does not expose ownership transfer to %s", async role => {
+  const host = await mount(true, "TEAM", role);
+  expect([...host.querySelectorAll('button')].some(button => button.textContent === 'Chuyển quản lý')).toBe(false);
 });
