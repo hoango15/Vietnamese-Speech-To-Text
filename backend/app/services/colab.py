@@ -37,6 +37,13 @@ def configured(name: str) -> bool:
         return False
 
 
+def asr_endpoint_configured() -> bool:
+    try:
+        return bool(_url())
+    except RuntimeError:
+        return False
+
+
 def _post(client: httpx.Client, endpoint: str, *, deadline: float | None = None, **kwargs):
     for attempt in range(3):
         if deadline is not None:
@@ -183,11 +190,12 @@ def transcribe(path: Path, language: str = 'vi', prompt: str = '', *,
                       '-c:a', 'flac', str(chunk)], 'FFmpeg', 180, binary=True, input=audio.readframes(count))
                 with chunk.open('rb') as content:
                     result = _post(client, url, files={'file': ('chunk.flac', content, 'audio/flac')},
-                                   data={'audio_profile': profile, 'initial_prompt': prompt or ''})
+                                   data={'audio_profile': profile, 'initial_prompt': prompt or '',
+                                         'language': detected})
                 segments.extend(_segments(result, round(start * 1000 / rate), round(count * 1000 / rate)))
                 if len(segments) > 20000:
                     raise RuntimeError('Colab trả quá nhiều đoạn; chia nhỏ nguồn rồi xử lý lại.')
-                if start == 0 and isinstance(result.get('language'), str):
+                if detected == 'auto' and segments and isinstance(result.get('language'), str):
                     detected = result['language'][:32]
                 chunk.unlink()
                 if on_progress:
