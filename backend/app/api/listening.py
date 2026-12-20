@@ -28,15 +28,15 @@ def search(q:str=Query(min_length=1,max_length=300),page:int=Query(default=1,ge=
         AND m.media_kind_code IN ('ORIGINAL_AUDIO','ORIGINAL_VIDEO')
         AND (t.job_id IS NULL OR j.media_file_id=m.media_file_id)
         AND p.project_id=ANY(%s::uuid[])
-        AND s.segment_text COLLATE "und-x-icu" ILIKE %s ESCAPE E'\\\\' '''
+        AND public.unaccent(s.segment_text) COLLATE "und-x-icu" ILIKE public.unaccent(%s) ESCAPE E'\\\\' '''
     with connection() as conn:
         params=(user['organization_id'],visible_project_ids(conn,user),pattern)
         total=one(conn,'SELECT count(*) AS n '+source,params)['n']
         rows=all_rows(conn,'''SELECT p.project_id,p.project_title,p.project_type,m.media_file_id,
             t.transcript_id,s.segment_id,s.segment_no,s.segment_text,s.start_ms,s.end_ms,
             s.speaker_id,sp.speaker_label,COALESCE(sp.display_name,sp.speaker_label) AS speaker_name,
-            substring(s.segment_text FROM GREATEST(strpos(lower(s.segment_text COLLATE "und-x-icu"),
-                lower(%s COLLATE "und-x-icu"))-80,1)
+            substring(s.segment_text FROM GREATEST(strpos(lower(public.unaccent(s.segment_text) COLLATE "und-x-icu"),
+                lower(public.unaccent(%s) COLLATE "und-x-icu"))-80,1)
                 FOR char_length(%s)+160) AS snippet '''+source+'''
             ORDER BY p.updated_at DESC,p.project_id,s.segment_no LIMIT %s OFFSET %s''',
             (q,q,*params,page_size,(page-1)*page_size))
@@ -61,7 +61,7 @@ class BookmarkPatch(StrictBody):
 
 
 def current_source(conn,project_id,media_file_id,timestamp_ms):
-    media=one(conn,'SELECT * FROM media_file WHERE project_id=%s AND media_file_id=%s',(project_id,media_file_id))
+    media=one(conn,'SELECT * FROM media_file WHERE trashed_at IS NULL AND project_id=%s AND media_file_id=%s',(project_id,media_file_id))
     if not media or media['media_file_id']!=media_file_id or media['media_kind_code'] not in ('ORIGINAL_AUDIO','ORIGINAL_VIDEO'):
         raise HTTPException(409,'Nguồn media đã thay đổi hoặc không hỗ trợ dấu trang. Hãy tải lại dự án.')
     if media['duration_ms'] is not None and timestamp_ms>media['duration_ms']:
@@ -72,7 +72,7 @@ def current_source(conn,project_id,media_file_id,timestamp_ms):
 def bookmarks(project_id:UUID,media_file_id:UUID|None=None,user=Depends(current_user)):
     with connection() as conn:
         project(conn,user,project_id)
-        rows=all_rows(conn,'''SELECT b.* FROM bookmark b JOIN media_file m ON m.media_file_id=b.media_file_id
+        rows=all_rows(conn,'''SELECT b.* FROM bookmark b JOIN media_file m ON m.trashed_at IS NULL AND m.media_file_id=b.media_file_id
             WHERE b.project_id=%s AND b.user_id=%s AND b.media_file_id=%s
             ORDER BY b.timestamp_ms,b.created_at,b.bookmark_id''',(project_id,user['user_id'],source_id(conn,project_id,media_file_id)))
         return {'items':rows,'total':len(rows)}
