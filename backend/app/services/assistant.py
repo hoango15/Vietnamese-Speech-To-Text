@@ -145,7 +145,9 @@ def binding_valid(conn, user, binding):
 
 def detail(conn, user, cid):
     conv = conversation(conn, user, cid)
-    rows = all_rows(conn, 'SELECT * FROM assistant_message WHERE conversation_id=%s ORDER BY created_at,message_id', (cid,))
+    rows = all_rows(conn, '''SELECT m.*,a.file_name,octet_length(a.file_bytes) AS file_size
+        FROM assistant_message m LEFT JOIN assistant_attachment a USING(message_id)
+        WHERE conversation_id=%s ORDER BY created_at,message_id''', (cid,))
     checked = {}
 
     def current(binding):
@@ -155,10 +157,16 @@ def detail(conn, user, cid):
         return checked[key]
 
     for row in rows:
+        edited = row.pop('edited_content')
+        name, size = row.pop('file_name'), row.pop('file_size')
         if not all(current(b) for b in row['resource_bindings']):
             row.update(content='Nội dung đã ẩn vì quyền truy cập hoặc nguồn đã thay đổi.', citations=[], cards=[], resource_bindings=[])
             row['redacted'] = True
             continue
+        if edited is not None:
+            row.update(content=edited, edited=True)
+        if name:
+            row['attachment'] = {'file_name': name, 'size': size}
         for card in row['cards']:
             if card['kind'] == 'action':
                 from .assistant_actions import get_action
@@ -643,13 +651,13 @@ def status_response(conn, pid, p, job=None):
     if job:
         jobs = [job_summary(job)]
         sources = all_rows(conn, '''SELECT media_file_id,file_name,media_kind_code,duration_ms FROM media_file
-            WHERE project_id=%s AND media_file_id=%s''', (pid, job['media_file_id']))
+            WHERE trashed_at IS NULL AND project_id=%s AND media_file_id=%s''', (pid, job['media_file_id']))
         text = f"Tác vụ {job['job_id']}: {job['job_status_code']}."
     else:
         jobs = [job_summary(row) for row in all_rows(conn, '''SELECT job_id,job_status_code,progress_percent,created_at,
             error_message FROM processing_job WHERE project_id=%s ORDER BY created_at DESC LIMIT 5''', (pid,))]
         sources = all_rows(conn, '''SELECT media_file_id,file_name,media_kind_code,duration_ms FROM media_file
-            WHERE project_id=%s AND media_kind_code LIKE 'ORIGINAL_%%' ORDER BY created_at DESC LIMIT 10''', (pid,))
+            WHERE trashed_at IS NULL AND project_id=%s AND media_kind_code LIKE 'ORIGINAL_%%' ORDER BY created_at DESC LIMIT 10''', (pid,))
         text = f"Trạng thái dự án: {p['project_status_code']}. Dữ liệu bên dưới là bản kiểm tra hiện tại."
     return response(text, cards=[
         {'kind': 'projects', 'items': [{key: p[key] for key in ('project_id', 'project_title', 'project_status_code', 'project_type', 'project_scope')}],
