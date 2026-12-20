@@ -120,6 +120,7 @@ export interface Segment {
 }
 
 export interface Speaker {
+  name_source?: "manual" | "anonymous" | "profile";
   media_file_id?: string | null;
   speaker_id: string;
   speaker_label: string;

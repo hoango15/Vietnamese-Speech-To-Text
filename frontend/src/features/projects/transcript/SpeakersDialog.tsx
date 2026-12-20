@@ -6,6 +6,8 @@ import { ErrorBox, Loading, Modal } from "../../../shared/ui/components";
 import { useAction } from "../../../shared/hooks/useAction";
 import { useResource } from "../../../shared/hooks/useResource";
 
+import { VoiceProfilesPanel } from "./VoiceProfilesPanel";
+
 export function SpeakersDialog({
   project,
   mediaId,
@@ -44,6 +46,7 @@ export function SpeakersDialog({
               <div className="speaker-name">
                 <i style={{ background: speaker.color_hex }} />
                 <strong>{speaker.display_name || speaker.speaker_label}</strong>
+                {speaker.name_source === "profile" && <small>Nhận diện từ mẫu giọng</small>}
               </div>
               {project.can_edit && (
                 <>
@@ -196,6 +199,7 @@ export function SpeakersDialog({
           </div>
         </form>
       )}
+      <VoiceProfilesPanel key={project.project_id} project={project} mediaId={mediaId} />
     </Modal>
   );
 }
