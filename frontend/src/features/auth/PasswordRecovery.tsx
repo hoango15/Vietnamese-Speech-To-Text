@@ -49,8 +49,9 @@ export function PasswordRecovery({ initialEmail, onBack }: {
     setBusy(true);
     setError("");
     try {
-      await api.request("/auth/reset-password", { method: "POST",
+      const result = await api.request<{ ok: boolean }>("/auth/reset-password", { method: "POST",
         body: { email: email.trim(), otp, new_password: password } });
+      if (result?.ok !== true) throw new Error("Không thể xác nhận việc đặt lại mật khẩu. Vui lòng thử lại.");
       onBack(email.trim(), true);
     } catch (e) { setError(message(e)); }
     finally { setBusy(false); }

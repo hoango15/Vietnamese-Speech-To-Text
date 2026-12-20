@@ -16,7 +16,8 @@ export function LogoutPage() {
     if (busy) return;
     setBusy(true); setError("");
     try {
-      await api.request("/auth/logout", { method: "POST" });
+      const result = await api.request<{ ok: boolean } | undefined>("/auth/logout", { method: "POST" });
+      if (result !== undefined && result?.ok !== true) throw new Error("Không thể xác nhận đăng xuất. Vui lòng thử lại.");
     } catch (reason) {
       setError(message(reason)); setBusy(false); return;
     }

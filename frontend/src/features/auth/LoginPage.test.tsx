@@ -259,3 +259,22 @@ it("rejects malformed registration OTP responses", async () => {
   expect(host.querySelector('[autocomplete="one-time-code"]')).toBeNull();
   expect(host.textContent).toContain("OTP");
 });
+
+it.each([{}, { ok: false }, null])("keeps recovery data until the server confirms the reset: %j", async payload => {
+  await openOtp("forgot");
+  await fill('[autocomplete="one-time-code"]', "012345");
+  await fill('[name="new_password"]', "NewPassword123");
+  await fill('[name="confirm"]', "NewPassword123");
+  fetchMock.mockResolvedValueOnce(Response.json(payload));
+  await submit();
+  expect(host.querySelector<HTMLInputElement>('[autocomplete="one-time-code"]')?.value).toBe("012345");
+  expect(host.querySelector<HTMLInputElement>('[name="new_password"]')?.value).toBe("NewPassword123");
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  fetchMock.mockResolvedValueOnce(Response.json({ ok: true }));
+  await submit();
+  expect(host.querySelector('[autocomplete="one-time-code"]')).toBeNull();
+  expect(host.querySelector<HTMLInputElement>('[autocomplete="current-password"]')?.value).toBe("");
+  expect(request(2)).toEqual({ path: "/api/auth/reset-password", method: "POST", body: {
+    email: user.email, otp: "012345", new_password: "NewPassword123",
+  } });
+});
