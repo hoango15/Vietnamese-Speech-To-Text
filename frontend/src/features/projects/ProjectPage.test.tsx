@@ -654,3 +654,26 @@ it('retains live-text recording drafts before automatically opening the new job'
   await act(() => download.click());
   expect(new URLSearchParams(window.location.search).get('tab')).toBe('jobs'); expect(new URLSearchParams(window.location.search).get('media')).toBe('m2');
 });
+it('opens and seeks the historical media selected from a job result without autoplay', async () => {
+  const oldMedia = { ...media, media_file_id: 'historical-media', file_name: 'historical.wav', is_current: false };
+  const oldJob = { job_id: 'historical-job', project_id: 'p1', media_file_id: oldMedia.media_file_id, file_name: oldMedia.file_name, job_status_code: 'SUCCEEDED', progress_percent: 100, error_message: null, created_at: project.created_at, stages: [] };
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  await mount(url => {
+    if (url === '/api/projects/p1/media') return Response.json({ items: [media, oldMedia], total: 2 });
+    if (url === '/api/jobs/historical-job/results') return Response.json({ media: { media_file_id: oldMedia.media_file_id, file_name: oldMedia.file_name },
+      transcript: { transcript_id: 'old-transcript', project_id: 'p1', media_file_id: oldMedia.media_file_id, version_no: 1, revision: 1, speakers: [], segments: [{ start_ms: 12000, end_ms: 15000, segment_text: 'Nội dung lịch sử' }] },
+      minutes: { minutes_id: 'old-minutes', project_id: 'p1', media_file_id: oldMedia.media_file_id, transcript_id: 'old-transcript', transcript_version_no: 1, meeting_title: 'Họp cũ', meeting_date: null, summary_text: 'Tóm tắt cũ', version_no: 1, llm_model_name: 'test', created_at: project.created_at,
+        topics: [{ topic_title: 'Mốc lịch sử', topic_summary: 'Ý cần nghe', source_start_ms: 12000 }], decisions: [], action_items: [] }, exports: [], ocr: null });
+    if (url.includes('/jobs?status=QUEUED') || url.includes('/jobs?status=RUNNING')) return Response.json({ items: [], total: 0 });
+    if (url.startsWith('/api/projects/p1/jobs?')) return Response.json({ items: [oldJob], total: 1 });
+    if (url.includes('/transcripts/current')) return Response.json({ transcript_id: 'latest-old-source', project_id: 'p1', media_file_id: oldMedia.media_file_id, version_no: 2, revision: 1, speakers: [], segments: [{ start_ms: 12000, end_ms: 15000, segment_text: 'Nội dung nguồn cũ' }] });
+    if (url === '/api/system/capabilities') return Response.json({ asr: false, ocr: false, diarization: false, llm: false, asr_model: '', max_upload_bytes: 1024 });
+    return Response.json({ items: [], total: 0 });
+  }, {}, '/projects/p1?tab=jobs&media=m1&jobs_q=historical');
+  await act(() => [...host.querySelectorAll('button')].find(button => button.textContent === 'Xem kết quả tác vụ')!.click());
+  expect(host.querySelector('dialog')?.textContent).toContain('Họp cũ');
+  await act(() => host.querySelector<HTMLAnchorElement>('dialog .timestamp')!.click());
+  const params = new URLSearchParams(window.location.search); expect(params.get('tab')).toBe('transcript'); expect(params.get('media')).toBe('historical-media'); expect(params.get('t')).toBe('12000'); expect(params.get('jobs_q')).toBe('historical');
+  const player = host.querySelector<HTMLAudioElement>('audio')!; expect(player).not.toBeNull(); expect(player.currentTime).toBe(0);
+  await act(() => player.dispatchEvent(new Event('loadedmetadata'))); expect(player.currentTime).toBe(12); expect(play).not.toHaveBeenCalled(); play.mockRestore();
+});

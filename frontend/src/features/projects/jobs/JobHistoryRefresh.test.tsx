@@ -88,4 +88,16 @@ it('aborts the pending refresh and releases timers when leaving history', async 
 it('normalizes unsafe page integers before querying the API', async () => {
   const urls: string[] = []; await mount(url => { urls.push(url); return Response.json({ items: [], total: 0 }); }, '/projects/p1?tab=jobs&jobs_page=9007199254740992');
   expect(new URL(urls[0], 'http://local').searchParams.get('page')).toBe('1');
+});it('retains loaded rows after a manual refresh failure and recovers on the next timer', async () => {
+  let fails = false, updated = false;
+  const { host } = await mount(() => fails
+    ? Response.json({ detail: 'Lỗi làm mới tạm thời' }, { status: 503 })
+    : Response.json({ items: [job(updated ? 'recovered' : 'retained')], total: 1 }));
+  fails = true;
+  await act(() => host.querySelector<HTMLButtonElement>('[aria-label="Cập nhật lịch sử"]')!.click());
+  expect(host.textContent).toContain('retained.wav');
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Lỗi làm mới tạm thời');
+  fails = false; updated = true; await tick();
+  expect(host.textContent).toContain('recovered.wav');
+  expect(host.querySelector('[role="alert"]')).toBeNull();
 });

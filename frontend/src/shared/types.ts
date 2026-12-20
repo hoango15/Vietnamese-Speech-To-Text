@@ -114,6 +114,7 @@ export interface Segment {
   start_ms: number;
   end_ms: number;
   segment_text: string;
+  original_text?: string | null;
   speaker_id?: string | null;
   confidence_score?: number;
 }

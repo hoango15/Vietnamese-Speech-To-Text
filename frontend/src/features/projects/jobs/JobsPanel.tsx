@@ -24,26 +24,34 @@ export function JobsPanel({ project }: { project: Project }) {
   const mutationVersion = useRef(0);
   const [backgroundError, setBackgroundError] = useState({ path, message: "" });
   const refreshError = backgroundError.path === path ? backgroundError.message : "";
-  function refresh() { mutationVersion.current++; reload(); }
+  const refreshHistory = useRef<(() => void) | null>(null);
+  function refresh() {
+    mutationVersion.current++;
+    if (data && !loading && !error) refreshHistory.current?.();
+    else reload();
+  }
   useEffect(() => {
     if (loading || error) return;
-    const controller = new AbortController();
-    let pending = false;
+    let controller: AbortController | undefined;
     setBackgroundError({ path, message: "" });
-    const timer = setInterval(async () => {
-      if (pending) return;
-      pending = true;
+    async function update(force = false) {
+      if (controller && !force) return;
+      controller?.abort();
+      const request = new AbortController();
+      controller = request;
       const version = mutationVersion.current;
       try {
-        const updated = await api.request<List<Job>>(path, { signal: controller.signal });
-        if (!controller.signal.aborted && version === mutationVersion.current) {
+        const updated = await api.request<List<Job>>(path, { signal: request.signal });
+        if (!request.signal.aborted && version === mutationVersion.current) {
           setData(updated); setBackgroundError({ path, message: "" });
         }
       } catch (cause) {
-        if (!controller.signal.aborted && version === mutationVersion.current) setBackgroundError({ path, message: message(cause) });
-      } finally { pending = false; }
-    }, 2000);
-    return () => { controller.abort(); clearInterval(timer); };
+        if (!request.signal.aborted && version === mutationVersion.current) setBackgroundError({ path, message: message(cause) });
+      } finally { if (controller === request) controller = undefined; }
+    }
+    refreshHistory.current = () => { void update(true); };
+    const timer = setInterval(() => { void update(); }, 2000);
+    return () => { controller?.abort(); clearInterval(timer); refreshHistory.current = null; };
   }, [path, loading, error, setData]);
   useEffect(() => {
     if (!data || loading || error) return;
@@ -102,7 +110,12 @@ export function JobsPanel({ project }: { project: Project }) {
         />
       )}
       {data && !error && <Pagination page={page} total={data.total} onChange={value => filter({ jobs_page: String(value) })} />}
-      {selected?.project_id === project.project_id && <JobResults key={selected.job_id} job={selected} onClose={() => setSelected(null)} />}
+      {selected?.project_id === project.project_id && <JobResults key={selected.job_id} job={selected} onClose={() => setSelected(null)} onSource={ms => {
+        if (!Number.isFinite(ms) || ms < 0) return;
+        const next = new URLSearchParams(params);
+        next.set("tab", "transcript"); next.set("media", selected.media_file_id); next.set("t", String(Math.floor(ms)));
+        setSelected(null); setParams(next);
+      }} />}
     </div>
   );
 }

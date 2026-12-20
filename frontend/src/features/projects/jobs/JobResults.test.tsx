@@ -56,3 +56,46 @@ it("ignores an old result response after selecting a different job", async () =>
   expect(document.body.textContent).toContain("Nội dung mới");
   expect(document.body.textContent).not.toContain("Nội dung cũ");
 });
+
+const historicalJob = { job_id: 'job-history', project_id: 'p1', media_file_id: 'source-history' } as Job;
+const historicalResult = {
+  media: { media_file_id: 'source-history', file_name: 'historical.wav' },
+  transcript: { transcript_id: 'transcript-history', project_id: 'p1', media_file_id: 'source-history', version_no: 3, revision: 1,
+    speakers: [{ speaker_id: 's1', speaker_label: 'SPEAKER_1', display_name: 'Mai', color_hex: '#123456' }],
+    segments: [{ start_ms: 1500, end_ms: 2500, speaker_id: 's1', original_text: 'Original source words', segment_text: 'Nội dung đã dịch' }] },
+  minutes: { minutes_id: 'minutes-history', project_id: 'p1', media_file_id: 'source-history', transcript_id: 'transcript-history', transcript_version_no: 3,
+    meeting_title: 'Họp lịch sử', meeting_date: '2026-12-01', meeting_time: '09:30', participants: ['Mai', 'An'], notes_text: 'Cần xác nhận ngân sách',
+    summary_text: 'Tóm tắt lịch sử', version_no: 1, llm_model_name: 'test', created_at: '2026-12-01',
+    topics: [{ topic_title: 'Ngân sách', topic_summary: 'Xác định ngân sách', source_start_ms: 1500, evidence: [{ text: 'Lời gốc lịch sử', source_start_ms: 2000 }] }],
+    decisions: [{ decision_text: 'Duyệt ngân sách', source_start_ms: 3000 }],
+    action_items: [{ item_title: 'Kiểm tra', item_description: 'Rà soát chi phí', assignee_name: 'Mai', due_date: '2026-12-03', action_item_status_code: 'IN_PROGRESS', source_start_ms: 4000 }] },
+  exports: [], ocr: null,
+};
+async function mountHistory(result = historicalResult, onSource?: (ms: number) => void) {
+  vi.stubGlobal('fetch', async () => Response.json(result));
+  const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+  await act(() => root.render(<NoticeProvider><JobResults job={historicalJob} onClose={() => {}} onSource={onSource} /></NoticeProvider>)); return host;
+}
+it('shows historical speaker names, original words and complete minutes metadata', async () => {
+  const host = await mountHistory();
+  expect(host.textContent).toContain('Mai'); expect(host.textContent).toContain('Original source words');
+  expect(host.textContent).toContain('2026-12-01'); expect(host.textContent).toContain('09:30'); expect(host.textContent).toContain('Mai, An');
+  expect(host.textContent).toContain('Cần xác nhận ngân sách'); expect(host.textContent).toContain('Đang thực hiện'); expect(host.textContent).toContain('Kiểm tra');
+});
+it('opens topic and evidence timestamps through the historical source handler', async () => {
+  const selected: number[] = []; const host = await mountHistory(historicalResult, ms => selected.push(ms));
+  const timestamps = host.querySelectorAll<HTMLAnchorElement>('.timestamp'); expect(timestamps.length).toBeGreaterThanOrEqual(2);
+  for (const link of timestamps) await act(() => link.click()); expect(selected).toContain(1500); expect(selected).toContain(2000);
+});
+it('hides historical timestamp controls when no source handler is available', async () => {
+  const host = await mountHistory(); expect(host.querySelector('.timestamp')).toBeNull(); expect(host.textContent).toContain('Lời gốc lịch sử');
+});
+it('does not render or navigate results returned for another source', async () => {
+  const host = await mountHistory({ ...historicalResult, media: { media_file_id: 'foreign', file_name: 'wrong.wav' } });
+  expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/không khớp|không hợp lệ/); expect(host.textContent).not.toContain('wrong.wav');
+});
+it('does not expose negative historical source timestamps', async () => {
+  const result = { ...historicalResult, transcript: { ...historicalResult.transcript, segments: [] }, minutes: { ...historicalResult.minutes,
+    topics: [{ topic_title: 'Invalid time', topic_summary: 'Nội dung', source_start_ms: -1, evidence: [] }], decisions: [], action_items: [] } };
+  const host = await mountHistory(result, () => {}); expect(host.querySelector('.timestamp')).toBeNull();
+});

@@ -11,7 +11,7 @@ type Preview = { topics: Topics; used_ai: boolean };
 type Props = {
   minutes: Minutes;
   canEdit: boolean;
-  seek: (ms: number) => void;
+  seek?: (ms: number) => void;
   onChange: (topics: Topics) => void;
 };
 
