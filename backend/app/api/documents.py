@@ -1,28 +1,49 @@
 from datetime import date
 import hashlib
 import json
+import re
 from typing import Annotated,Literal
 from uuid import UUID,uuid4
 from fastapi import APIRouter,Depends,HTTPException,Query
 from fastapi.responses import FileResponse,Response
 from pydantic import Field
+from psycopg.errors import UniqueViolation
+from ..companies import lock_management
 from ..core import config
 from .auth import StrictBody
 from ..core.db import connection,one,all_rows,audit
-from ..core.security import current_user,require_role
+from ..core.security import current_user,owned_company_id,require_role
 from ..core.access import project,resource,pagination,visible_project_ids
+from ..core.project_rules import owner_roles
 from .transcripts import transcript_data
 
 from ..core.sources import source_id
+from ..services.glossaries import VISIBLE_GLOSSARY, visibility_params, visible_glossary
 
 router=APIRouter()
 
 
+def annotate_speakers(conn,tid,topics):
+    times=list({t['source_start_ms'] for t in topics if t.get('source_start_ms') is not None})
+    if not times:
+        return
+    labels=all_rows(conn,'''SELECT ts.start_ms, min(coalesce(nullif(s.display_name,''),s.speaker_label)) AS label
+        FROM transcript_segment ts JOIN speaker s USING(speaker_id)
+        WHERE ts.transcript_id=%s AND ts.start_ms=ANY(%s)
+        GROUP BY ts.start_ms HAVING count(distinct ts.speaker_id)=1''',(tid,times))
+    speakers={r['start_ms']:r['label'] for r in labels}
+    for topic in topics:
+        if label:=speakers.get(topic.get('source_start_ms')):
+            topic['source_speaker']=label
+
+
 def minutes_data(conn,row):
     source=one(conn,'SELECT media_file_id FROM transcript WHERE transcript_id=%s',(row['transcript_id'],))
+    topics=all_rows(conn,'SELECT * FROM minutes_topic WHERE minutes_id=%s ORDER BY topic_no',(row['minutes_id'],))
+    annotate_speakers(conn,row['transcript_id'],topics)
     return {**row,'meeting_time':row['meeting_time'].strftime('%H:%M') if row['meeting_time'] else None,
         'media_file_id':source['media_file_id'],
-        'topics':all_rows(conn,'SELECT * FROM minutes_topic WHERE minutes_id=%s ORDER BY topic_no',(row['minutes_id'],)),
+        'topics':topics,
         'decisions':all_rows(conn,'SELECT * FROM minutes_decision WHERE minutes_id=%s ORDER BY decision_no',(row['minutes_id'],)),
         'action_items':all_rows(conn,'SELECT * FROM action_item WHERE minutes_id=%s ORDER BY action_item_id',(row['minutes_id'],))}
 
@@ -93,6 +114,22 @@ def generate(project_id:UUID,media_file_id:UUID|None=None,user=Depends(current_u
         return out
 
 
+@router.post('/minutes/{minutes_id}/topics/preview')
+def preview_topics(minutes_id:UUID,language:Literal['vi','original']='vi',user=Depends(current_user)):
+    from ..services.minutes_extraction import topic_preview
+    with connection() as conn:
+        doc=resource(conn,user,'minutes','minutes_id',minutes_id,write=True)
+        tid=doc['transcript_id']
+        segments=all_rows(conn,'SELECT start_ms,segment_text FROM transcript_segment WHERE transcript_id=%s ORDER BY segment_no',(tid,))
+    topics,used_ai=topic_preview(segments,vietnamese=language=='vi')
+    if not topics:
+        raise HTTPException(409,'Bản ghi chưa có nội dung để tạo chủ đề.')
+    with connection() as conn:
+        resource(conn,user,'minutes','minutes_id',minutes_id,write=True)
+        annotate_speakers(conn,tid,topics)
+    return {'topics':topics,'used_ai':used_ai}
+
+
 class TopicBody(StrictBody):
     topic_title:str=Field(min_length=1,max_length=300)
     topic_summary:str=Field(default='',max_length=100000)
@@ -125,11 +162,32 @@ class MinutesBody(StrictBody):
     action_items:list[ActionBody]=Field(default_factory=list,max_length=20000)
 
 
+def notify_tagged_participants(conn, user, previous, saved):
+    emails = {
+        participant.strip().lower() for participant in saved['participants']
+        if re.fullmatch(r'[^\s@<>;,]+@[^\s@<>;,]+\.[^\s@<>;,]+', participant.strip())
+    } - {participant.strip().lower() for participant in previous}
+    if not emails:
+        return
+    recipients = all_rows(conn, '''SELECT user_id FROM app_user
+        WHERE organization_id=%s AND is_active AND user_id<>%s AND lower(email)=ANY(%s)''',
+        (user['organization_id'],user['user_id'],sorted(emails)))
+    for recipient in recipients:
+        if saved['project_id'] in visible_project_ids(conn,recipient):
+            conn.execute('''INSERT INTO notification(user_id,project_id,title,body)
+                VALUES (%s,%s,%s,%s)''',
+                (recipient['user_id'],saved['project_id'],'Bạn được gắn thẻ trong biên bản',saved['meeting_title']))
+
+
 @router.patch('/minutes/{minutes_id}')
 def edit(minutes_id:UUID,body:MinutesBody,user=Depends(current_user)):
     with connection() as conn:
         row=resource(conn,user,'minutes','minutes_id',minutes_id,write=True)
         out=insert_minutes(conn,row['project_id'],row['transcript_id'],body.meeting_title,body.model_dump(),model='edited',meeting_date=body.meeting_date)
+        previous=one(conn,'''SELECT participants FROM minutes
+            WHERE project_id=%s AND transcript_id=%s AND version_no<%s
+            ORDER BY version_no DESC LIMIT 1''',(row['project_id'],row['transcript_id'],out['version_no']))
+        notify_tagged_participants(conn,user,previous['participants'],out)
         audit(conn,user['user_id'],'EDIT_MINUTES','project',row['project_id'])
         return out
 
@@ -140,51 +198,84 @@ class TermBody(StrictBody):
     aliases:list[str]=Field(default_factory=list,max_length=50)
 
 
-def glossary(conn,glossary_id):
-    row=one(conn,'SELECT * FROM glossary WHERE glossary_id=%s',(glossary_id,))
-    if not row:raise HTTPException(404,'Không tìm thấy từ điển')
-    terms=all_rows(conn,'SELECT glossary_term_id,term_text AS canonical_text FROM glossary_term WHERE glossary_id=%s ORDER BY term_text',(glossary_id,))
+def glossary(conn, row):
+    terms=all_rows(conn,'SELECT glossary_term_id,term_text AS canonical_text FROM glossary_term WHERE glossary_id=%s ORDER BY term_text',(row['glossary_id'],))
     for term in terms:
         term['aliases']=[a['alias_text'] for a in all_rows(conn,'SELECT alias_text FROM glossary_term_alias WHERE glossary_term_id=%s ORDER BY alias_text',(term['glossary_term_id'],))]
     row['terms']=terms;return row
 
 
 @router.get('/glossaries')
-def glossaries(q:str='',page:int=1,page_size:int=20,user=Depends(current_user)):
+def glossaries(q:str='',page:int=1,page_size:int=20,scope:Literal['global','company']|None=None,user=Depends(current_user)):
     with connection() as conn:
         limit,offset=pagination(page,page_size)
-        ids=all_rows(conn,'SELECT glossary_id FROM glossary WHERE glossary_name ILIKE %s ORDER BY glossary_name LIMIT %s OFFSET %s',('%'+q[:300]+'%',limit,offset))
-        total=one(conn,'SELECT count(*) AS n FROM glossary WHERE glossary_name ILIKE %s',('%'+q[:300]+'%',))['n']
-        return {'items':[glossary(conn,r['glossary_id']) for r in ids],'total':total}
+        pattern='%'+q.strip()[:300].replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
+        scope_filter = {'global': ' AND g.company_id IS NULL', 'company': ' AND g.company_id IS NOT NULL', None: ''}
+        source=f'''FROM glossary g WHERE {VISIBLE_GLOSSARY}{scope_filter[scope]} AND (
+            g.glossary_name ILIKE %s OR EXISTS (
+                SELECT 1 FROM glossary_term t WHERE t.glossary_id=g.glossary_id
+                AND (t.term_text ILIKE %s OR EXISTS (
+                    SELECT 1 FROM glossary_term_alias a WHERE a.glossary_term_id=t.glossary_term_id
+                    AND a.alias_text ILIKE %s))))'''
+        params=(*visibility_params(user),pattern,pattern,pattern)
+        rows=all_rows(conn,'SELECT g.* '+source+' ORDER BY g.glossary_name,g.glossary_id LIMIT %s OFFSET %s',(*params,limit,offset))
+        total=one(conn,'SELECT count(*) AS n '+source,params)['n']
+        return {'items':[glossary(conn,row) for row in rows],'total':total}
+
+
+def manager_company(conn, user):
+    if user['user_role_code'] == 'ADMIN':
+        return None
+    company_id = owned_company_id(conn, user)
+    if not company_id:
+        raise HTTPException(403, 'Cần là chủ công ty để quản lý từ điển công ty')
+    return company_id
+
+
+def writable_glossary(conn, actor, glossary_id):
+    row = visible_glossary(conn, actor, glossary_id)
+    if row['company_id'] != manager_company(conn, actor):
+        raise HTTPException(403, 'Bạn không có quyền sửa từ điển này')
+    return row
 
 
 @router.post('/glossaries',status_code=201)
 def create_glossary(body:GlossaryBody,user=Depends(current_user)):
-    require_role(user,'ADMIN')
-    with connection() as conn:
-        row=one(conn,'INSERT INTO glossary(organization_id,glossary_name) VALUES (%s,%s) RETURNING glossary_id',(user['organization_id'],body.glossary_name))
-        return glossary(conn,row['glossary_id'])
+    require_role(user,'ADMIN','COMPANY_OWNER')
+    try:
+        with connection() as conn:
+            actor = lock_management(conn, user)
+            company_id = manager_company(conn, actor)
+            row=one(conn,'''INSERT INTO glossary(organization_id,company_id,glossary_name)
+                VALUES (%s,%s,%s) RETURNING *''',(actor['organization_id'],company_id,body.glossary_name))
+            return glossary(conn,row)
+    except UniqueViolation:
+        raise HTTPException(409, 'Tên từ điển đã tồn tại trong phạm vi này') from None
 
 
 @router.get('/glossaries/{glossary_id}')
 def get_glossary(glossary_id:UUID,user=Depends(current_user)):
-    with connection() as conn:return glossary(conn,glossary_id)
+    with connection() as conn:return glossary(conn,visible_glossary(conn,user,glossary_id))
 
 
 @router.patch('/glossaries/{glossary_id}')
 def edit_glossary(glossary_id:UUID,body:GlossaryBody,user=Depends(current_user)):
-    require_role(user,'ADMIN')
-    with connection() as conn:
-        glossary(conn,glossary_id)
-        conn.execute('UPDATE glossary SET glossary_name=%s WHERE glossary_id=%s',(body.glossary_name,glossary_id))
-        return glossary(conn,glossary_id)
+    require_role(user,'ADMIN','COMPANY_OWNER')
+    try:
+        with connection() as conn:
+            writable_glossary(conn,lock_management(conn,user),glossary_id)
+            row=one(conn,'UPDATE glossary SET glossary_name=%s WHERE glossary_id=%s RETURNING *',(body.glossary_name,glossary_id))
+            return glossary(conn,row)
+    except UniqueViolation:
+        raise HTTPException(409, 'Tên từ điển đã tồn tại trong phạm vi này') from None
 
 
 @router.delete('/glossaries/{glossary_id}')
 def delete_glossary(glossary_id:UUID,user=Depends(current_user)):
-    require_role(user,'ADMIN')
+    require_role(user,'ADMIN','COMPANY_OWNER')
     with connection() as conn:
-        glossary(conn,glossary_id);conn.execute('DELETE FROM glossary WHERE glossary_id=%s',(glossary_id,))
+        writable_glossary(conn,lock_management(conn,user),glossary_id)
+        conn.execute('DELETE FROM glossary WHERE glossary_id=%s',(glossary_id,))
     return {'ok':True}
 
 
@@ -197,32 +288,34 @@ def aliases(conn,term_id,values):
 
 @router.post('/glossaries/{glossary_id}/terms',status_code=201)
 def add_term(glossary_id:UUID,body:TermBody,user=Depends(current_user)):
-    require_role(user,'ADMIN')
+    require_role(user,'ADMIN','COMPANY_OWNER')
     with connection() as conn:
-        glossary(conn,glossary_id)
+        writable_glossary(conn,lock_management(conn,user),glossary_id)
         row=one(conn,'INSERT INTO glossary_term(glossary_id,term_text) VALUES (%s,%s) RETURNING glossary_term_id,term_text AS canonical_text',(glossary_id,body.canonical_text))
         aliases(conn,row['glossary_term_id'],body.aliases);row['aliases']=body.aliases;return row
 
 
-def term(conn,term_id):
-    row=one(conn,'SELECT t.* FROM glossary_term t JOIN glossary g ON g.glossary_id=t.glossary_id WHERE t.glossary_term_id=%s',(term_id,))
+def writable_term(conn,actor,term_id):
+    row=one(conn,'SELECT glossary_id FROM glossary_term WHERE glossary_term_id=%s',(term_id,))
     if not row:raise HTTPException(404,'Không tìm thấy thuật ngữ')
-    return row
+    writable_glossary(conn,actor,row['glossary_id'])
 
 
 @router.patch('/glossary-terms/{term_id}')
 def edit_term(term_id:UUID,body:TermBody,user=Depends(current_user)):
-    require_role(user,'ADMIN')
+    require_role(user,'ADMIN','COMPANY_OWNER')
     with connection() as conn:
-        term(conn,term_id)
+        writable_term(conn,lock_management(conn,user),term_id)
         row=one(conn,'UPDATE glossary_term SET term_text=%s WHERE glossary_term_id=%s RETURNING glossary_term_id,term_text AS canonical_text',(body.canonical_text,term_id))
         aliases(conn,term_id,body.aliases);row['aliases']=body.aliases;return row
 
 
 @router.delete('/glossary-terms/{term_id}')
 def delete_term(term_id:UUID,user=Depends(current_user)):
-    require_role(user,'ADMIN')
-    with connection() as conn:term(conn,term_id);conn.execute('DELETE FROM glossary_term WHERE glossary_term_id=%s',(term_id,))
+    require_role(user,'ADMIN','COMPANY_OWNER')
+    with connection() as conn:
+        writable_term(conn,lock_management(conn,user),term_id)
+        conn.execute('DELETE FROM glossary_term WHERE glossary_term_id=%s',(term_id,))
     return {'ok':True}
 
 
@@ -249,14 +342,41 @@ def source_data(conn,pid,source,transcript_id=None,media_file_id=None):
     if source=='transcript':return t['transcript_id'],'\n'.join(s['segment_text'] for s in td['segments']),td['segments'],td['speakers']
     m=one(conn,'SELECT * FROM minutes WHERE project_id=%s AND transcript_id=%s ORDER BY version_no DESC LIMIT 1',(pid,t['transcript_id']))
     if not m:raise HTTPException(409,'Chưa có biên bản cho transcript hiện tại')
-    m=minutes_data(conn,m)
+    return t['transcript_id'],minutes_text(minutes_data(conn,m)),[],[]
+
+
+def minutes_text(m):
     text=(m['meeting_title'] or '')+'\n'+str(m['meeting_date'] or '')+'\nGiờ: '+(m['meeting_time'] or '')
     text+='\nThành phần: '+', '.join(m['participants'])+'\n\n'+(m['summary_text'] or '')
-    for top in m['topics']:text+='\n\n'+top['topic_title']+'\n'+(top['topic_summary'] or '')
+    if m['topics']:
+        text+='\n\nCHỦ ĐỀ THẢO LUẬN'
+    for number,top in enumerate(m['topics'],1):
+        text+=f"\n\n{number}. {top['topic_title']}"
+        if top.get('source_start_ms') is not None and m.get('media_file_id'):
+            seconds=top['source_start_ms']//1000
+            text+=f" [{seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}]"
+            if top.get('source_speaker'):
+                text+=' · Người nói tại mốc này: '+top['source_speaker']
+        for line in (top['topic_summary'] or '').splitlines():
+            if line.strip():
+                text+='\n- '+line.strip()
     text+='\n\nQUYẾT ĐỊNH\n'+('\n'.join('- '+d['decision_text'] for d in m['decisions']) or 'Chưa xác định')
     text+='\n\nCÔNG VIỆC\n'+('\n'.join('- '+(a['item_title'] or '')+' | '+a['item_description']+' | '+(a['assignee_name'] or '')+' | '+str(a['due_date'] or '')+' | '+(a['action_item_status_code'] or '') for a in m['action_items']) or 'Chưa xác định')
     text+='\n\nGHI CHÚ\n'+m['notes_text']
-    return t['transcript_id'],text,[],[]
+    return text
+
+
+@router.get('/minutes/{minutes_id}/download')
+def download_minutes(minutes_id:UUID,user=Depends(current_user)):
+    from ..services.processors import render_export
+    with connection() as conn:
+        minutes=minutes_data(conn,resource(conn,user,'minutes','minutes_id',minutes_id))
+    content,mime,ext=render_export('DOCX','',minutes_text(minutes))
+    filename=f'bien-ban-v{minutes["version_no"]}.{ext}'
+    return Response(content,media_type=mime,headers={
+        'Content-Disposition':f'attachment; filename="{filename}"',
+        'Cache-Control':'no-store',
+    })
 
 
 @router.get('/projects/{project_id}/subtitles/preview')
@@ -344,7 +464,7 @@ def exports(project_id:UUID,media_file_id:UUID|None=None,user=Depends(current_us
         rows=all_rows(conn,'''SELECT e.*,CASE WHEN e.source='ocr' THEN false ELSE
             NOT EXISTS(SELECT 1 FROM transcript t WHERE t.transcript_id=e.transcript_id AND t.is_current)
             OR (e.source='minutes' AND EXISTS(SELECT 1 FROM minutes m WHERE m.transcript_id=e.transcript_id AND m.created_at>e.created_at))
-            END AS is_stale FROM export_file e WHERE e.project_id=%s AND (e.media_file_id IS NOT DISTINCT FROM %s OR e.media_file_id IS NULL) ORDER BY e.created_at DESC,e.export_file_id''',(project_id,mid))
+            END AS is_stale FROM export_file e WHERE e.trashed_at IS NULL AND e.project_id=%s AND (e.media_file_id IS NOT DISTINCT FROM %s OR e.media_file_id IS NULL) ORDER BY e.created_at DESC,e.export_file_id''',(project_id,mid))
         metadata={row['change_detail'].get('export_file_id'):row['change_detail'] for row in all_rows(conn,
             "SELECT change_detail FROM audit_log WHERE entity_name='project' AND entity_id=%s AND action_name='EXPORT' ORDER BY audit_log_id",(str(project_id),))}
         fingerprints={}
@@ -376,9 +496,49 @@ def download_export(export_id:UUID,user=Depends(current_user)):
 def delete_export(export_id:UUID,user=Depends(current_user)):
     with connection() as conn:
         row=resource(conn,user,'export_file','export_file_id',export_id,manage=True)
-        conn.execute('DELETE FROM export_file WHERE export_file_id=%s',(export_id,))
-    config.storage_path(row['storage_key']).unlink(missing_ok=True)
+        if not conn.execute('UPDATE export_file SET trashed_at=now() WHERE export_file_id=%s AND trashed_at IS NULL',(export_id,)).rowcount:
+            raise HTTPException(404,'Không tìm thấy tệp')
+        audit(conn,user['user_id'],'TRASH_EXPORT','project',row['project_id'],{'id':str(export_id)})
     return {'ok':True}
+
+
+def change_trash(user,kind,file_id,restore):
+    table,column = ('media_file','media_file_id') if kind=='media' else ('export_file','export_file_id')
+    with connection() as conn:
+        target=one(conn,f'SELECT project_id FROM {table} WHERE {column}=%s AND trashed_at IS NOT NULL',(file_id,))
+        if not target:
+            raise HTTPException(404,'Không tìm thấy tệp trong thùng rác')
+        pid=target['project_id']
+        conn.execute('SELECT project_id FROM project WHERE project_id=%s FOR UPDATE',(pid,))
+        project(conn,user,pid,manage=True)
+        row=one(conn,f'SELECT * FROM {table} WHERE {column}=%s AND trashed_at IS NOT NULL FOR UPDATE',(file_id,))
+        if not row:
+            raise HTTPException(404,'Tệp đã được xử lý')
+        if restore:
+            if not config.storage_path(row['storage_key']).is_file():
+                raise HTTPException(409,'Tệp không còn trên ổ lưu trữ')
+            if kind=='media':
+                conn.execute('''UPDATE media_file SET trashed_at=NULL,is_current=NOT EXISTS(
+                    SELECT 1 FROM media_file WHERE project_id=%s AND is_current)
+                    WHERE media_file_id=%s''',(pid,file_id))
+            else:
+                conn.execute('UPDATE export_file SET trashed_at=NULL WHERE export_file_id=%s',(file_id,))
+        else:
+            conn.execute(f'DELETE FROM {table} WHERE {column}=%s',(file_id,))
+            conn.execute('INSERT INTO project_file_cleanup(storage_key) VALUES (%s) ON CONFLICT DO NOTHING',
+                         (row['storage_key'],))
+        audit(conn,user['user_id'],('RESTORE_' if restore else 'PURGE_')+kind.upper(),'project',pid,{'id':str(file_id)})
+    return {'ok':True}
+
+
+@router.post('/files/trash/{kind}/{file_id}/restore')
+def restore_file(kind:Literal['media','exports'],file_id:UUID,user=Depends(current_user)):
+    return change_trash(user,kind,file_id,True)
+
+
+@router.delete('/files/trash/{kind}/{file_id}')
+def purge_file(kind:Literal['media','exports'],file_id:UUID,user=Depends(current_user)):
+    return change_trash(user,kind,file_id,False)
 
 
 def permitted_ids(conn,user):
@@ -402,7 +562,7 @@ def subtitles_library(q:str='',page:int=1,page_size:int=20,user=Depends(current_
     with connection() as conn:
         ids=permitted_ids(conn,user)
         limit,offset=pagination(page,page_size)
-        where="e.project_id=ANY(%s::uuid[]) AND e.export_kind_code IN ('SRT','VTT','BURNED_VIDEO') AND (e.file_name ILIKE %s OR p.project_title ILIKE %s)"
+        where="e.trashed_at IS NULL AND e.project_id=ANY(%s::uuid[]) AND e.export_kind_code IN ('SRT','VTT','BURNED_VIDEO') AND (e.file_name ILIKE %s OR p.project_title ILIKE %s)"
         params=(ids,'%'+q[:300]+'%','%'+q[:300]+'%')
         rows=all_rows(conn,'SELECT e.*,p.project_title FROM export_file e JOIN project p ON p.project_id=e.project_id WHERE '+where+' ORDER BY e.created_at DESC LIMIT %s OFFSET %s',(*params,limit,offset))
         total=one(conn,'SELECT count(*) AS n FROM export_file e JOIN project p ON p.project_id=e.project_id WHERE '+where,params)['n']
@@ -410,11 +570,23 @@ def subtitles_library(q:str='',page:int=1,page_size:int=20,user=Depends(current_
 
 
 @router.get('/files')
-def files(kind:str='',q:str='',page:int=1,page_size:int=20,user=Depends(current_user)):
+def files(trash:bool=False,kind:str='',q:str='',page:int=1,page_size:int=20,user=Depends(current_user)):
     with connection() as conn:
-        source='''WITH permitted AS (SELECT p.project_id,p.project_title FROM project p WHERE p.project_id=ANY(%s::uuid[])),
+        source='''WITH permitted AS (
+            SELECT p.project_id,p.project_title,
+                (a.user_role_code='ADMIN'
+                 OR (a.user_role_code='MEMBER' AND EXISTS (
+                     SELECT 1 FROM project_member pm WHERE pm.project_id=p.project_id AND pm.user_id=a.user_id
+                     AND pm.permission='PROJECT_MANAGER' AND (p.project_scope='TEAM' OR pm.personal_access_granted)))
+                 OR (p.project_scope='PERSONAL' AND p.owner_user_id=a.user_id AND a.user_role_code=ANY(%s))
+                 OR (p.project_scope='TEAM' AND a.user_role_code='COMPANY_OWNER' AND c.owner_user_id=a.user_id)) AS can_manage
+            FROM project p JOIN app_user a ON a.user_id=%s
+            LEFT JOIN company c ON c.company_id=p.company_id
+            WHERE p.project_id=ANY(%s::uuid[])),
             files AS (SELECT m.media_file_id AS id,m.project_id,p.project_title,m.file_name,m.media_kind_code AS kind,
-            m.file_size_bytes AS size,m.created_at,'/api/media/'||m.media_file_id||'/download' AS download_url,
+            m.file_size_bytes AS size,m.created_at,m.trashed_at,'/api/media/'||m.media_file_id||'/download' AS download_url,
+            CASE WHEN p.can_manage AND m.media_kind_code IN ('ORIGINAL_AUDIO','ORIGINAL_VIDEO','ORIGINAL_IMAGE')
+                THEN '/api/media/'||m.media_file_id END AS delete_url,
             CASE WHEN m.media_kind_code IN ('ORIGINAL_AUDIO','ORIGINAL_VIDEO','ORIGINAL_IMAGE') THEN m.media_file_id ELSE
                 (SELECT (array_agg(DISTINCT j.media_file_id))[1] FROM job_stage s JOIN processing_job j USING(job_id)
                  JOIN media_file original ON original.media_file_id=j.media_file_id AND original.project_id=m.project_id
@@ -422,12 +594,14 @@ def files(kind:str='',q:str='',page:int=1,page_size:int=20,user=Depends(current_
                  HAVING count(DISTINCT j.media_file_id)=1) END AS media_file_id
             FROM media_file m JOIN permitted p USING(project_id)
             UNION ALL SELECT e.export_file_id AS id,e.project_id,p.project_title,e.file_name,e.export_kind_code AS kind,
-            e.file_size_bytes AS size,e.created_at,'/api/exports/'||e.export_file_id||'/download' AS download_url,e.media_file_id
+            e.file_size_bytes AS size,e.created_at,e.trashed_at,'/api/exports/'||e.export_file_id||'/download' AS download_url,
+            CASE WHEN p.can_manage THEN '/api/exports/'||e.export_file_id END AS delete_url,e.media_file_id
             FROM export_file e JOIN permitted p USING(project_id)) '''
         pattern='%'+q.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
         where=" FROM files WHERE (%s='' OR kind=%s) AND (file_name ILIKE %s OR project_title ILIKE %s)"
-        params=(visible_project_ids(conn,user),kind,kind,pattern,pattern)
+        where+=" AND trashed_at IS NOT NULL AND delete_url IS NOT NULL" if trash else " AND trashed_at IS NULL"
+        params=(list(owner_roles('PERSONAL')),user['user_id'],visible_project_ids(conn,user),kind,kind,pattern,pattern)
         limit,offset=pagination(page,page_size)
-        rows=all_rows(conn,source+'SELECT *'+where+' ORDER BY created_at DESC,id DESC LIMIT %s OFFSET %s',(*params,limit,offset))
+        rows=all_rows(conn,source+'SELECT *'+where+' ORDER BY trashed_at DESC,created_at DESC,id DESC LIMIT %s OFFSET %s',(*params,limit,offset))
         total=one(conn,source+'SELECT count(*) AS n'+where,params)['n']
         return {'items':rows,'total':total}
