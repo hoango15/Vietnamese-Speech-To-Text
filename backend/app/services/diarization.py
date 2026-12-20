@@ -2,9 +2,14 @@
 
 import importlib.util
 import json
+import logging
 import os
 from functools import lru_cache
 from pathlib import Path
+
+
+class SpeakerClusteringError(ValueError):
+    pass
 
 
 def _model_path():
@@ -56,6 +61,7 @@ def publish_readiness():
         temp.replace(path)
         return True
     except Exception:
+        logging.getLogger(__name__).exception('Could not initialize the worker speaker model')
         path.unlink(missing_ok=True)
         return False
 
@@ -74,7 +80,7 @@ def cluster_embeddings(embeddings, expected_speaker_count=None):
     if not len(embeddings):
         return []
     if expected_speaker_count and expected_speaker_count > len(embeddings):
-        raise ValueError('Chưa đủ đoạn giọng nói để chia theo số người đã chọn. Giảm số người hoặc để tự động.')
+        raise SpeakerClusteringError('Chưa đủ đoạn giọng nói để chia theo số người đã chọn. Giảm số người hoặc để tự động.')
     if len(embeddings) == 1:
         return [0]
     options = {'n_clusters': expected_speaker_count, 'metric': 'cosine', 'linkage': 'average'}
@@ -85,18 +91,19 @@ def cluster_embeddings(embeddings, expected_speaker_count=None):
     order = {}
     result = [order.setdefault(int(label), len(order)) for label in labels]
     if len(order) > 20:
-        raise ValueError('Âm thanh tạo quá nhiều nhóm giọng. Chọn số người dự kiến hoặc dùng nguồn ít nhiễu hơn.')
+        raise SpeakerClusteringError('Âm thanh tạo quá nhiều nhóm giọng. Chọn số người dự kiến hoặc dùng nguồn ít nhiễu hơn.')
     return result
 
 
 def assign_segments(segments, turns):
     def label(start, end):
-        best, overlap = None, 0
+        overlaps = {}
         for turn in turns:
             duration = min(end, turn['end_ms']) - max(start, turn['start_ms'])
-            if duration > overlap:
-                best, overlap = turn['speaker_label'], duration
-        return best
+            if duration > 0:
+                speaker = turn['speaker_label']
+                overlaps[speaker] = overlaps.get(speaker, 0) + duration
+        return max(overlaps, key=overlaps.get, default=None)
 
     output = []
     for segment in segments:
@@ -155,11 +162,11 @@ def diarize(path, result, expected_speaker_count=None):
                     end = min(start + 2000, segment['end_ms'])
                     clip = audio[round(start * 16):round(end * 16)]
                     if len(clip) >= 8000 and np.max(np.abs(clip)) > 1e-5:
-                        speech = preprocess_wav(clip, source_sr=16000)
+                        speech = preprocess_wav(clip)  # FFmpeg already decoded at the model's 16 kHz rate.
                         if len(speech) >= 8000:
                             # shortcut: quadratic clustering is bounded to 4000 windows; use streaming clustering for longer sources.
                             if len(embeddings) >= 4000:
-                                raise ValueError('Âm thanh quá dài để phân người nói cục bộ. Chia nguồn thành các phần ngắn hơn.')
+                                raise SpeakerClusteringError('Âm thanh quá dài để phân người nói cục bộ. Chia nguồn thành các phần ngắn hơn.')
                             embedding = encoder.embed_utterance(speech)
                             if np.isfinite(embedding).all() and np.linalg.norm(embedding) > 0:
                                 turns.append({'start_ms': start, 'end_ms': end})
