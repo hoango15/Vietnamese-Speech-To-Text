@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, useState } from "react";
 import {
   createBrowserRouter,
   Link,
@@ -19,6 +19,11 @@ import { Loading } from "../shared/ui/components";
 import { NoticeProvider } from "../shared/ui/NoticeProvider";
 import { WorkspaceLayout } from "./layouts/WorkspaceLayout";
 import { workspaceSections, type WorkspaceDestination } from "./layouts/navigation";
+const PaymentPage = lazy(() => import("../features/payments/PaymentPage").then(module => ({ default: module.PaymentPage })));
+const PaymentResultPage = lazy(() => import("../features/payments/PaymentResultPage").then(module => ({ default: module.PaymentResultPage })));
+const DemoPaymentPage = lazy(() => import("../features/payments/DemoQr"));
+const FilesPage = lazy(() => import("../features/files/FilesPage").then(module => ({ default: module.FilesPage })));
+const LibraryPage = lazy(() => import("../features/library/LibraryPage").then(module => ({ default: module.LibraryPage })));
 
 function WorkspaceSection({ section }: { section: WorkspaceDestination }) {
   const { user } = useAuth();
@@ -48,6 +53,7 @@ export default function App() {
     createBrowserRouter([
       { path: "/login", element: <LoginPage /> },
       { path: "/logout", element: <LogoutPage /> },
+      { path: "/demo-qr/:token", element: <DemoPaymentPage /> },
       {
         element: <WorkspaceLayout />,
         children: [
@@ -60,7 +66,14 @@ export default function App() {
           { path: "profile", element: <ProfilePage /> },
           { path: "settings", element: <WorkspaceSettingsPage /> },
           { path: "notifications", element: <NotificationsPage /> },
-          ...workspaceSections.filter((section) => !["/", "/my-projects", "/glossaries", "/search", "/profile", "/settings", "/notifications"].includes(section.path)).map((section) => ({
+          { path: "files", element: <FilesPage /> },
+          { path: "library/minutes", element: <LibraryPage kind="minutes" /> },
+          { path: "library/subtitles", element: <LibraryPage kind="subtitles" /> },
+          { path: "payments", element: <PaymentPage /> },
+          { path: "payments/history", element: <PaymentPage /> },
+          { path: "payments/:paymentId", element: <PaymentResultPage /> },
+          { path: "payment-result", element: <PaymentResultPage /> },
+          ...workspaceSections.filter((section) => !["/", "/my-projects", "/glossaries", "/search", "/profile", "/settings", "/notifications", "/payments", "/files", "/library/minutes", "/library/subtitles"].includes(section.path)).map((section) => ({
             path: section.path === "/projects" ? "projects/*" : section.path.slice(1),
             element: <WorkspaceSection section={section} />,
           })),
