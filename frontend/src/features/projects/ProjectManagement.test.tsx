@@ -370,3 +370,63 @@ it("does not offer permanent deletion for active projects or projects without ma
   expect(window.location.pathname).toBe('/projects/project');
   expect(window.location.search).not.toContain('page=1');
 });
+it("rejects project titles above the server limit without losing the entered value", async () => {
+  const mutations: string[] = [];
+  await mount('/my-projects', (url, options) => { if (options.method === 'POST') mutations.push(url); return Response.json({ items: [], total: 0 }); });
+  await act(() => button('Tạo dự án').click());
+  const input = document.querySelector<HTMLInputElement>('[name="project_title"]')!;
+  await change(input, 'a'.repeat(300)); await submitDialog();
+  expect(mutations).toEqual([]);
+  expect(input.value).toBe('a'.repeat(300)); expect(input.getAttribute('aria-invalid')).toBe('true');
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('299');
+});
+it.each(['   ', '\t  '])("rejects a whitespace-only project title %j before contacting the server", async title => {
+  const mutations: string[] = [];
+  await mount('/my-projects', (url, options) => { if (options.method === 'POST') mutations.push(url); return Response.json({ items: [], total: 0 }); });
+  await act(() => button('Tạo dự án').click());
+  await change(document.querySelector('[name="project_title"]')!, title); await submitDialog();
+  expect(mutations).toEqual([]); expect(document.querySelector('dialog')).not.toBeNull();
+});
+it("trims valid project names and counts Unicode characters like the API", async () => {
+  const payloads: unknown[] = [];
+  await mount('/my-projects', (url, options) => {
+    if (options.method === 'POST') { const body = JSON.parse(String(options.body)); payloads.push(body); return Response.json({ ...project, ...body }); }
+    return Response.json({ items: [], total: 0 });
+  });
+  await act(() => button('Tạo dự án').click());
+  await change(document.querySelector('[name="project_title"]')!, `  ${'🎵'.repeat(299)}  `); await submitDialog();
+  expect(payloads).toEqual([{ project_title: '🎵'.repeat(299), project_description: '', language_code: 'vi', project_scope: 'PERSONAL', project_type: 'VIDEO' }]);
+  expect(document.querySelector('dialog')).toBeNull();
+});
+it.each(['fr', 'th'])("preserves existing project language %s when changing the description", async language => {
+  const payloads: { language_code: string }[] = [];
+  await mount('/projects', (url, options) => {
+    if (options.method === 'PATCH') { const body = JSON.parse(String(options.body)); payloads.push(body); return Response.json({ ...project, ...body }); }
+    return Response.json({ items: [{ ...project, language_code: language }], total: 1 });
+  });
+  await act(() => host.querySelector<HTMLButtonElement>('[aria-label="Sửa Cuộc họp sản phẩm"]')!.click());
+  await submitDialog(); expect(payloads[0].language_code).toBe(language);
+});
+it("retains an unchanged legacy 300-character title while editing other project fields", async () => {
+  const payloads: { project_title: string }[] = []; const title = 'a'.repeat(300);
+  await mount('/projects', (url, options) => {
+    if (options.method === 'PATCH') { const body = JSON.parse(String(options.body)); payloads.push(body); return Response.json({ ...project, ...body }); }
+    return Response.json({ items: [{ ...project, project_title: title }], total: 1 });
+  });
+  await act(() => host.querySelector<HTMLButtonElement>('[aria-label^="Sửa "]')!.click());
+  await submitDialog(); expect(payloads[0].project_title).toBe(title);
+});
+it("locks the project form and its dismissal while saving", async () => {
+  let finish!: () => void; let mutations = 0;
+  await mount('/my-projects', (url, options) => options.method === 'POST' ? new Promise(resolve => { mutations++; finish = () => resolve(Response.json(project)); }) : Response.json({ items: [], total: 0 }));
+  await act(() => button('Tạo dự án').click());
+  await change(document.querySelector('[name="project_title"]')!, 'Tên đang lưu'); await submitDialog();
+  const input = document.querySelector<HTMLInputElement>('[name="project_title"]')!;
+  // happy-dom does not include disabled fieldset ancestry in :disabled matching.
+  const disabled = (element: HTMLElement) => element.matches(':disabled') || Boolean(element.closest('fieldset[disabled]'));
+  expect(disabled(input)).toBe(true); expect(disabled(button('Hủy', document.querySelector('dialog')!))).toBe(true);
+  await act(() => document.querySelector<HTMLButtonElement>('[aria-label="Đóng hộp thoại"]')!.click());
+  expect(document.querySelector('dialog')).not.toBeNull();
+  await submitDialog(); expect(mutations).toBe(1);
+  await act(async () => finish()); expect(document.querySelector('dialog')).toBeNull();
+});

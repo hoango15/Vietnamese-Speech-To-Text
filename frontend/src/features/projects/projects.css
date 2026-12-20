@@ -185,3 +185,5 @@ select:focus-visible, textarea:focus-visible { outline: 3px solid var(--teal); o
   .responsive-table .row-actions { justify-content: flex-end; max-width: 180px; }
   .responsive-table .row-actions > .button { white-space: normal; text-align: center; }
 }
+
+.project-form-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
