@@ -608,3 +608,49 @@ it("offers read-only membership to viewers without content editors or sharing co
   expect(host.querySelector('.upload-drop')).toBeNull();
   expect(host.querySelector('.project-tabs [aria-pressed="true"]')?.textContent).toBe("Thành viên");
 });
+
+async function mountProcessingUpload(path = '/projects/p1?tab=content&media=m1&jobs_q=old&jobs_status=FAILED&jobs_page=9') {
+  let uploaded = false, offset = 0, size = 0;
+  const job = { job_id: 'j-upload', project_id: 'p1', media_file_id: 'm2', job_status_code: 'QUEUED', progress_percent: 0, error_message: null, created_at: project.created_at };
+  await mount((url, options) => {
+    if (url === '/api/system/capabilities') return Response.json({ asr: true, ocr: true, diarization: true, llm: true, asr_model: 'base', max_upload_bytes: 1024 });
+    if (url === '/api/assistant/capabilities') return Response.json({ enabled: false });
+    if (url === '/api/uploads/init') { size = JSON.parse(String(options.body)).expected_size_bytes; return Response.json({ upload_id: 'u-upload', uploaded_size_bytes: 0, expected_size_bytes: size, upload_status_code: 'INITIATED' }); }
+    if (url === '/api/uploads/u-upload') { if (options.method === 'PATCH') offset += (options.body as Blob).size; return Response.json({ upload_id: 'u-upload', uploaded_size_bytes: offset, expected_size_bytes: size, upload_status_code: 'UPLOADING' }); }
+    if (url.endsWith('/complete')) { uploaded = true; return Response.json({ ...media, media_file_id: 'm2', file_name: 'new.wav', file_size_bytes: size }); }
+    if (url === '/api/projects/p1/media') return Response.json({ items: uploaded ? [{ ...media, is_current: false }, { ...media, media_file_id: 'm2', file_name: 'new.wav' }] : [media], total: uploaded ? 2 : 1 });
+    if (url === '/api/projects/p1/jobs' && options.method === 'POST' || url === '/api/jobs/j-upload') return Response.json(job);
+    return Response.json({ items: [], total: 0 });
+  }, {}, path);
+}
+function uploadButton(text: string) {
+  const found = [...host.querySelectorAll<HTMLButtonElement>('.upload-card button')].find(button => button.textContent?.trim() === text);
+  expect(found, text).toBeDefined(); return found!;
+}
+async function optInAndUpload() {
+  await act(() => host.querySelector<HTMLInputElement>('[aria-label="Xử lý sau khi tải lên"]')!.click());
+  await act(() => uploadButton('Tải lên').click());
+}
+it('opens processing history for the newly uploaded media after the upload lock is released', async () => {
+  await mountProcessingUpload();
+  const data = new DataTransfer(); data.items.add(new File(['audio'], 'new.wav', { type: 'audio/wav' }));
+  await act(() => { const input = host.querySelector<HTMLInputElement>('input[type="file"]')!; Object.defineProperty(input, 'files', { value: data.files, configurable: true }); input.dispatchEvent(new Event('change', { bubbles: true })); });
+  await optInAndUpload();
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get('tab')).toBe('jobs'); expect(params.get('media')).toBe('m2');
+  expect(params.has('jobs_q')).toBe(false); expect(params.has('jobs_status')).toBe(false); expect(params.has('jobs_page')).toBe(false);
+  expect(host.querySelector('.jobs-panel')).not.toBeNull(); expect(host.querySelector('.upload-card')).toBeNull();
+});
+it('retains live-text recording drafts before automatically opening the new job', async () => {
+  const browser = browserRecording(); await mountProcessingUpload();
+  await act(() => uploadButton('Bắt đầu thu').click());
+  await act(() => browser.Speech.instances[0].result([['Chữ cần giữ', true]]));
+  await act(() => uploadButton('Dừng thu').click()); await act(() => uploadButton('Dùng bản thu làm nguồn').click());
+  await optInAndUpload();
+  expect(new URLSearchParams(window.location.search).get('tab')).toBe('content');
+  expect(host.querySelector<HTMLTextAreaElement>('[aria-label="Chữ trực tiếp (bản nháp)"]')?.value).toBe('Chữ cần giữ');
+  const download = host.querySelector<HTMLAnchorElement>('a[download="thu-am-truc-tiep.txt"]')!;
+  download.addEventListener('click', event => event.preventDefault());
+  await act(() => download.click());
+  expect(new URLSearchParams(window.location.search).get('tab')).toBe('jobs'); expect(new URLSearchParams(window.location.search).get('media')).toBe('m2');
+});

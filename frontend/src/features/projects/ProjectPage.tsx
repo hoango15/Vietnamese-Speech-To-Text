@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Clock3, Settings2, Users } from "lucide-react";
-import type { List, Media, Project } from "../../shared/types";
+import type { Job, List, Media, Project } from "../../shared/types";
 import { date } from "../../shared/lib/format";
 import { Empty, ErrorBox, Loading, PageTitle, Status } from "../../shared/ui/components";
 import { useResource } from "../../shared/hooks/useResource";
@@ -25,6 +25,8 @@ export default function ProjectPage() {
   const overview = params.get("tab") === "overview";
   const ocrTab = params.get("tab") === "ocr";
   const minutesTab = params.get("tab") === "minutes";
+  const [pendingUploadJob, setPendingUploadJob] = useState<Job | null>(null);
+  const uploadStarted = useCallback((job: Job) => setPendingUploadJob(job), []);
   const [pendingMinutes, setPendingMinutes] = useState<string | null>(null);
   const selectMinutes = useCallback((id: string) => setPendingMinutes(id), []);
   const [edit, setEdit] = useState(false);
@@ -51,6 +53,18 @@ export default function ProjectPage() {
     });
     setPendingMinutes(null);
   }, [pendingMinutes, editorBusy, editorDirty, sourceBusy, setParams]);
+  useEffect(() => {
+    if (!pendingUploadJob) return;
+    if (pendingUploadJob.project_id !== id) { setPendingUploadJob(null); return; }
+    if (sourceBusy || recordingDirty || editorDirty || editorBusy) return;
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.set("tab", "jobs"); next.set("media", pendingUploadJob.media_file_id);
+      for (const key of ["t", "jobs_q", "jobs_status", "jobs_page"]) next.delete(key);
+      return next;
+    });
+    setPendingUploadJob(null);
+  }, [pendingUploadJob, id, sourceBusy, recordingDirty, editorDirty, editorBusy, setParams]);
   const project = useResource<Project>("/projects/" + id);
   const media = useResource<List<Media>>(project.data && !project.data.deleted_at ? `/projects/${id}/media` : null);
   const processingComplete = useCallback(() => {
@@ -118,7 +132,7 @@ export default function ProjectPage() {
           : ocrTab ? current && isImage ? <OCREditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={editorProject} mediaId={current.media_file_id} reportDirty={reportDirty} reportBusy={setEditorBusy} /> : <div className="card"><Empty title="Chọn tệp ảnh để xem văn bản OCR" /></div>
           : <div className="stack">
             {imageContent && current && <OCREditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={editorProject} mediaId={current.media_file_id} reportDirty={reportDirty} reportBusy={setEditorBusy} />}
-            {p.can_edit && <UploadPanel key={p.project_id + ":upload"} project={p} onComplete={media.reload} canChangeSource={() => !editorDirty && !editorBusy} onUploading={setSourceBusy} onRecordingDirty={setRecordingDirty} />}
+            {p.can_edit && <UploadPanel key={p.project_id + ":upload"} project={p} onComplete={media.reload} canChangeSource={() => !editorDirty && !editorBusy} onUploading={setSourceBusy} onRecordingDirty={setRecordingDirty} onStarted={uploadStarted} />}
           </div>}
       </div>}
     </>}

@@ -135,4 +135,21 @@ it('never notifies a departed project when job creation completes late', async (
   vi.stubGlobal('fetch', (url: string, options: RequestInit = {}) => url === '/api/projects/p1/jobs' ? new Promise<Response>(resolve => { finish = () => resolve(Response.json(job())); }) : original(url, options));
   await choose(host); await check(host, 'Xử lý sau khi tải lên'); await upload(host);
   await act(() => root!.unmount()); root = undefined; await act(async () => finish()); expect(started).not.toHaveBeenCalled();
+});it('keeps earlier checkout links when a later batch file starts successfully', async () => {
+  const { host, started, completed } = await mount(); const original = globalThis.fetch;
+  vi.stubGlobal('fetch', (url: string, options: RequestInit = {}) => url === '/api/projects/p1/jobs' && JSON.parse(String(options.body)).media_file_id === 'm1'
+    ? Promise.resolve(Response.json({ detail: 'Không đủ điểm cho tệp đầu' }, { status: 402 })) : original(url, options));
+  await choose(host, [source('first.wav'), source('last.wav')]); await check(host, 'Xử lý sau khi tải lên'); await upload(host);
+  expect(completed).toHaveBeenCalledTimes(2); expect(posts()[0].body.media_file_id).toBe('m2');
+  expect(host.querySelector('a[href^="/payments?"]')?.textContent).toContain('first.wav'); expect(started).not.toHaveBeenCalled();
+});
+it('can keep an uploaded source and continue the remaining batch after skipping its failed job', async () => {
+  const { host, completed } = await mount(); const original = globalThis.fetch; let failed = true;
+  vi.stubGlobal('fetch', (url: string, options: RequestInit = {}) => url === '/api/projects/p1/jobs' && failed
+    ? Promise.resolve(Response.json({ detail: 'Hàng đợi chưa sẵn sàng' }, { status: 503 })) : original(url, options));
+  await choose(host, [source('first.wav'), source('last.wav')]); await check(host, 'Xử lý sau khi tải lên'); await upload(host);
+  expect(host.querySelector('a[href="/projects/p1?tab=jobs&media=m1"]')).not.toBeNull();
+  await act(() => button(host, 'Chỉ giữ tệp đã tải').click()); failed = false; await check(host, 'Xử lý sau khi tải lên'); await upload(host);
+  expect(completed).toHaveBeenCalledTimes(2);
+  expect(requests.filter(item => item.url === '/api/uploads/init').map(item => item.body.file_name)).toEqual(['first.wav', 'last.wav']);
 });

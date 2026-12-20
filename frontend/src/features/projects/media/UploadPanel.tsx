@@ -96,8 +96,8 @@ export function UploadPanel({
     return () => onUploading(false);
   }, [busy, onUploading]);
   useEffect(() => {
-    if (!busy && navigationJob) { setNavigationJob(null); onStarted?.(navigationJob); }
-  }, [busy, navigationJob, onStarted]);
+    if (!busy && navigationJob && !checkouts.length) { setNavigationJob(null); onStarted?.(navigationJob); }
+  }, [busy, navigationJob, onStarted, checkouts.length]);
   function fileError(file: File) {
     if (!extensions.includes(file.name.split(".").at(-1)?.toLowerCase() ?? ""))
       return "Loại tệp không phù hợp với dự án. Chọn định dạng được liệt kê bên dưới.";
@@ -277,7 +277,7 @@ export function UploadPanel({
             notice("Đã tải tệp và tạo tác vụ xử lý.");
           } catch (error) {
             if (request.signal.aborted) throw error;
-            if (!offerCheckout(error, file.name)) { setError("Tệp đã tải lên, chưa tạo được tác vụ. " + message(error)); break; }
+            if (!offerCheckout(error, file.name)) { setError("Tệp đã tải lên, chưa xác nhận được tác vụ. Kiểm tra lịch sử xử lý trước khi thử lại. " + message(error)); break; }
           }
         } else notice("Đã tải tệp lên.");
       }
@@ -412,7 +412,12 @@ export function UploadPanel({
         {checkouts.map((checkout, index) => <a className="text-link" key={index} href={checkout.url} target="_blank" rel="noreferrer">Xem báo giá: {checkout.name} (mở tab mới)</a>)}
       </div>}
       {lastJob && !busy && <a className="text-link" href={`/projects/${project.project_id}?tab=jobs&media=${encodeURIComponent(lastJob.media_file_id)}`}>Xem lịch sử xử lý</a>}
-      {pendingMedia && !busy && <div className="row-actions"><button className="button secondary small" onClick={retryProcess}>Thử tạo tác vụ</button></div>}
+      {pendingMedia && !busy && <div className="stack">
+        <a className="text-link" href={`/projects/${project.project_id}?tab=jobs&media=${encodeURIComponent(pendingMedia.media_file_id)}`}>Kiểm tra lịch sử xử lý trước khi thử lại</a>
+        <div className="row-actions"><button className="button secondary small" onClick={retryProcess}>Thử tạo tác vụ</button>
+          <button className="button secondary small" onClick={() => { setPendingMedia(null); setError(""); setStatus("Đã giữ tệp nguồn. Bạn có thể xử lý sau hoặc tiếp tục tải các tệp còn lại."); }}>Chỉ giữ tệp đã tải</button>
+        </div>
+      </div>}
       {pendingMedia && busy && <p role="status">Đang tạo tác vụ…</p>}
       {error && <ErrorBox error={error} />}{" "}
       {!pendingMedia && (busy || progress > 0) && (
