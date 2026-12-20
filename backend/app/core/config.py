@@ -42,3 +42,4 @@ def storage_path(key: str, root: Path | None = None) -> Path:
     if not path.is_relative_to(base) or path == base:
         raise ValueError('Đường dẫn tệp không hợp lệ')
     return path
+
