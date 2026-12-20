@@ -2,9 +2,10 @@
 import logging
 import time
 from typing import Literal
+from urllib.parse import quote
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.encoders import jsonable_encoder
 from pydantic import Field, model_validator
 from psycopg.types.json import Jsonb
@@ -34,6 +35,14 @@ class ConversationBody(StrictBody):
 class MessageBody(StrictBody):
     content: str = Field(min_length=1, max_length=4000)
     request_id: UUID
+
+
+class TitleBody(StrictBody):
+    title: str = Field(min_length=1, max_length=200)
+
+
+class MessageEditBody(StrictBody):
+    content: str = Field(min_length=1, max_length=4000)
 
 
 class ConfirmBody(StrictBody):
@@ -107,11 +116,94 @@ def delete_conversation(cid: UUID, user=Depends(enabled_user)):
     return Response(status_code=204)
 
 
+@router.patch('/conversations/{cid}')
+def rename_conversation(cid: UUID, body: TitleBody, user=Depends(enabled_user)):
+    with connection() as conn:
+        user = service.active_user(conn, user)
+        service.conversation(conn, user, cid, lock=True)
+        conn.execute('UPDATE assistant_conversation SET title=%s,updated_at=now() WHERE conversation_id=%s',
+                     (body.title, cid))
+        return service.detail(conn, user, cid)
+
+
+def touch_conversation(conn, cid):
+    conn.execute('UPDATE assistant_conversation SET updated_at=clock_timestamp() WHERE conversation_id=%s', (cid,))
+
+
+@router.patch('/conversations/{cid}/messages/{mid}')
+def edit_message(cid: UUID, mid: UUID, body: MessageEditBody, user=Depends(enabled_user)):
+    with connection() as conn:
+        user = service.active_user(conn, user)
+        service.conversation(conn, user, cid, lock=True)
+        row = one(conn, '''SELECT message_id,content,resource_bindings FROM assistant_message
+            WHERE conversation_id=%s AND message_id=%s AND role='user' ''', (cid, mid))
+        if not row or not all(service.binding_valid(conn, user, binding) for binding in row['resource_bindings']):
+            raise HTTPException(404, 'Không tìm thấy tin nhắn')
+        conn.execute('UPDATE assistant_message SET edited_content=%s WHERE message_id=%s',
+                     (body.content if body.content != row['content'] else None, mid))
+        touch_conversation(conn, cid)
+        return service.detail(conn, user, cid)
+
+
+@router.post('/conversations/{cid}/attachments')
+def send_attachment(cid: UUID, request_id: UUID = Form(...), content: str = Form('', max_length=4000),
+                    file: UploadFile = File(...), user=Depends(enabled_user)):
+    limit = 5 * 1024 * 1024
+    raw = file.file.read(limit + 1)
+    if len(raw) > limit:
+        raise HTTPException(413, 'Tệp đính kèm tối đa 5 MB.')
+    name = ''.join(char for char in (file.filename or '').replace('\\', '/').rsplit('/', 1)[-1]
+                   if char.isprintable()).strip()[:255]
+    if not raw or not name or name in ('.', '..'):
+        raise HTTPException(422, 'Hãy chọn tệp đính kèm có nội dung và tên hợp lệ.')
+    content = content.strip()
+    with connection() as conn:
+        user = service.active_user(conn, user)
+        conv = service.conversation(conn, user, cid, lock=True)
+        if conv['inflight_request_id'] == request_id:
+            raise HTTPException(409, 'Mã yêu cầu đang được dùng để gửi tin nhắn.')
+        previous = one(conn, '''SELECT m.content,a.file_bytes,a.file_name FROM assistant_message m
+            LEFT JOIN assistant_attachment a USING(message_id)
+            WHERE m.conversation_id=%s AND m.request_id=%s AND m.role='user' ''', (cid, request_id))
+        if previous:
+            if (previous['content'], previous['file_name'], previous['file_bytes']) != (content, name, raw):
+                raise HTTPException(409, 'Mã yêu cầu đã được dùng cho nội dung khác.')
+            return service.detail(conn, user, cid)
+        total = one(conn, '''SELECT COALESCE(sum(octet_length(a.file_bytes)),0) AS size
+            FROM assistant_attachment a JOIN assistant_message m USING(message_id)
+            WHERE m.conversation_id=%s''', (cid,))['size']
+        if total + len(raw) > 10 * limit:
+            raise HTTPException(413, 'Hội thoại đã vượt giới hạn 50 MB tệp đính kèm.')
+        row = one(conn, '''INSERT INTO assistant_message(conversation_id,request_id,role,content,created_at)
+            VALUES (%s,%s,'user',%s,clock_timestamp()) RETURNING message_id''', (cid, request_id, content))
+        conn.execute('INSERT INTO assistant_attachment(message_id,file_name,file_bytes) VALUES (%s,%s,%s)',
+                     (row['message_id'], name, raw))
+        touch_conversation(conn, cid)
+        return service.detail(conn, user, cid)
+
+
+@router.get('/conversations/{cid}/messages/{mid}/attachment')
+def download_attachment(cid: UUID, mid: UUID, user=Depends(enabled_user)):
+    with connection() as conn:
+        service.conversation(conn, service.active_user(conn, user), cid)
+        row = one(conn, '''SELECT a.file_name,a.file_bytes FROM assistant_attachment a
+            JOIN assistant_message m USING(message_id)
+            WHERE m.conversation_id=%s AND m.message_id=%s''', (cid, mid))
+    if not row:
+        raise HTTPException(404, 'Không tìm thấy tệp đính kèm')
+    return Response(row['file_bytes'], media_type='application/octet-stream', headers={
+        'Content-Disposition': "attachment; filename*=UTF-8''" + quote(row['file_name'], safe=''),
+        'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+    })
+
+
 def existing_turn(conn, user, cid, body):
-    previous = one(conn, "SELECT content FROM assistant_message WHERE conversation_id=%s AND request_id=%s AND role='user'",
+    previous = one(conn, """SELECT m.content,a.message_id AS attachment_id FROM assistant_message m
+                   LEFT JOIN assistant_attachment a USING(message_id)
+                   WHERE m.conversation_id=%s AND m.request_id=%s AND m.role='user'""",
                    (cid, body.request_id))
     if previous:
-        if previous['content'] != body.content:
+        if previous['content'] != body.content or previous['attachment_id']:
             raise HTTPException(409, 'Mã yêu cầu đã được dùng cho nội dung khác.')
         return service.detail(conn, user, cid)
 
@@ -130,7 +222,7 @@ def save_turn(conn, user, cid, body, lease, answer):
     conn.execute('''INSERT INTO assistant_message(conversation_id,request_id,role,content,response_type,citations,cards,resource_bindings,created_at)
         VALUES (%s,%s,'assistant',%s,%s,%s,%s,%s,clock_timestamp())''', (cid, body.request_id, answer['content'], answer['response_type'],
         Jsonb(answer['citations']), Jsonb(answer['cards']), Jsonb(answer['resource_bindings'])))
-    conn.execute('UPDATE assistant_conversation SET updated_at=clock_timestamp() WHERE conversation_id=%s', (cid,))
+    touch_conversation(conn, cid)
     return service.detail(conn, user, cid)
 
 
