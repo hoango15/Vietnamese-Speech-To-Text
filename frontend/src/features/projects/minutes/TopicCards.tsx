@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Plus, RefreshCw, Search, Languages, BookOpen } from "lucide-react";
 import { api } from "../../../shared/api/client";
 import { useAction } from "../../../shared/hooks/useAction";
@@ -11,6 +11,8 @@ type Preview = { topics: Topics; used_ai: boolean };
 type Props = {
   minutes: Minutes;
   canEdit: boolean;
+  disabled?: boolean;
+  reportBusy?: (busy: boolean) => void;
   seek?: (ms: number) => void;
   onChange: (topics: Topics) => void;
 };
@@ -19,30 +21,51 @@ const status: Record<string, string> = {
   OPEN: "Chưa thực hiện", IN_PROGRESS: "Đang thực hiện", DONE: "Hoàn thành", CANCELED: "Đã hủy",
 };
 
-export function TopicCards({ minutes, canEdit, seek, onChange }: Props) {
+export function TopicCards({ minutes, canEdit, disabled = false, reportBusy, seek, onChange }: Props) {
   const action = useAction();
   const [preview, setPreview] = useState<Preview>();
   const [editing, edit] = useState<number>();
   const [language, setLanguage] = useState("vi");
   const [query, search] = useState("");
   const [expand, expandAll] = useState<boolean | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const context = JSON.stringify([minutes.project_id, minutes.media_file_id, minutes.minutes_id, canEdit, disabled]);
+  const latestContext = useRef(context); latestContext.current = context;
+  useEffect(() => {
+    if (!canEdit) { setPreview(undefined); edit(undefined); }
+    return () => request.current?.abort();
+  }, [context, canEdit]);
+  useEffect(() => {
+    reportBusy?.(action.busy);
+    return () => reportBusy?.(false);
+  }, [action.busy, reportBusy]);
   const topics = preview?.topics ?? minutes.topics;
-  const editable = canEdit && !preview && !action.busy;
+  const editable = canEdit && !disabled && !preview && !action.busy;
   const normalize = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
   const filter = normalize(query.trim());
   const matches = topics.map(t => normalize(t.topic_title + " " + (t.topic_summary || "")).includes(filter));
   function replace(i: number, count: number, ...items: Topics) {
+    if (!editable) return;
     const next = topics.slice();
     next.splice(i, count, ...items);
     onChange(next);
   }
   function regenerate() {
+    if (!editable) return;
     action.run(async () => {
-      const result = await api.request<Preview>("/minutes/" + minutes.minutes_id + "/topics/preview" + (language === "vi" ? "" : "?language=original"), { method: "POST" });
-      search("");
-      expandAll(null);
-      setPreview(result);
-      edit(undefined);
+      const controller = new AbortController(); request.current = controller;
+      const current = () => !controller.signal.aborted && latestContext.current === context;
+      try {
+        const result = await api.request<Preview>("/minutes/" + encodeURIComponent(minutes.minutes_id) + "/topics/preview" + (language === "vi" ? "" : "?language=original"), { method: "POST", signal: controller.signal });
+        if (!current()) return;
+        if (!Array.isArray(result.topics) || !result.topics.length || result.topics.length > 100 || result.topics.some(topic =>
+          !topic || typeof topic.topic_title !== "string" || !topic.topic_title.trim() || topic.topic_title.length > 300 || typeof topic.topic_summary !== "string" || topic.topic_summary.length > 100000
+          || (topic.source_speaker != null && typeof topic.source_speaker !== "string")
+          || (topic.evidence != null && (!Array.isArray(topic.evidence) || topic.evidence.some(row => !row || typeof row.text !== "string")))))
+          throw new Error("Bản xem trước chủ đề trống hoặc không hợp lệ. Nội dung hiện tại được giữ nguyên.");
+        search(""); expandAll(null); setPreview(result); edit(undefined);
+      } catch (cause) { if (current()) throw cause; }
+      finally { if (request.current === controller) request.current = null; }
     });
   }
   return <section className="topic-section">
@@ -70,7 +93,7 @@ export function TopicCards({ minutes, canEdit, seek, onChange }: Props) {
       <strong>Xem trước · {minutes.topics.length} → {topics.length} chủ đề · {preview.used_ai ? "AI cục bộ" : "Theo nội dung nguồn"}</strong>
       <p>Đối chiếu các ý với bản ghi trước khi áp dụng. Chỉ phần chủ đề thay đổi. Trích đoạn đối chiếu chỉ có trong bản xem trước và bản nháp. Bấm Lưu biên bản để tạo phiên bản mới.</p>
       <div className="row-actions">
-        <button type="button" className="button small" onClick={() => { onChange(topics); search(""); setPreview(undefined); }}>Áp dụng chủ đề</button>
+        <button type="button" className="button small" disabled={!canEdit || disabled || action.busy} onClick={() => { if (!canEdit || disabled || action.busy) return; onChange(topics); search(""); setPreview(undefined); }}>Áp dụng chủ đề</button>
         <button type="button" className="button secondary small" onClick={() => { search(""); setPreview(undefined); }}>Giữ bản hiện tại</button>
       </div>
     </div>}

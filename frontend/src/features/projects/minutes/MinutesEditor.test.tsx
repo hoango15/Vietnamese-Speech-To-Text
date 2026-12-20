@@ -21,7 +21,7 @@ it.each([true, false])("loads meeting metadata and respects edit permission (edi
   await act(async () => root.render(<RouterProvider router={router} />));
   const controls = [...host.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("fieldset input, fieldset textarea, fieldset select")];
   expect(controls.map(control => control.value)).toEqual(expect.arrayContaining(["09:30", "Lan\nMinh", "Cần xác nhận ngân sách", "Kiểm tra"]));
-  expect(host.querySelector<HTMLSelectElement>("fieldset select")?.value).toBe("");
+  expect([...host.querySelectorAll("label")].find(label => label.textContent?.trim().startsWith("Trạng thái"))?.querySelector("select")?.value).toBe("");
   expect(host.querySelector<HTMLFieldSetElement>("fieldset")?.disabled).toBe(!canEdit);
 });
 

@@ -64,7 +64,7 @@ it("preserves edited meeting metadata after a failed save and retries the same d
   await edit(host, "fieldset input", "Edited meeting");
   await edit(host, 'input[type="time"]', "14:15");
   await edit(host, "fieldset textarea", "Lan\nMinh");
-  await edit(host, "fieldset > label:last-child textarea", "Draft notes");
+  await edit(host, ".minutes-form fieldset:last-of-type > label:last-child textarea", "Draft notes");
   await submit(host);
   expect(document.querySelector('[role="alert"]')?.textContent).toContain("Save unavailable");
   expect(host.querySelector<HTMLInputElement>("fieldset input")?.value).toBe("Edited meeting");

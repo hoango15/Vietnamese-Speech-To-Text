@@ -1,12 +1,14 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Download, FileText, History, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import { api } from "../../../shared/api/client";
 import type { Capabilities, List, Minutes, Project } from "../../../shared/types";
 import { date } from "../../../shared/lib/format";
 import { Empty, ErrorBox, Loading, Modal } from "../../../shared/ui/components";
 import { useAction } from "../../../shared/hooks/useAction";
+import { useNotice } from "../../../shared/ui/NoticeProvider";
 import { useResource } from "../../../shared/hooks/useResource";
 import { SourceLink } from "./SourceLink";
+import { TopicCards } from "./TopicCards";
 import { downloadMinutes } from "./downloadMinutes";
 import "./minutes.css";
 
@@ -39,12 +41,20 @@ export function MinutesEditor({
     [dirty, setDirty] = useState(false),
     [showHistory, setShowHistory] = useState(false),
     [pendingVersion, setPendingVersion] = useState<string | null>(null),
+    [topicsBusy, setTopicsBusy] = useState(false),
     action = useAction();
+  const canEdit = project.can_edit && !project.deleted_at;
+  const editorBusy = action.busy || topicsBusy;
+  const notice = useNotice(), mutation = useRef<AbortController | null>(null);
+  // Background refresh can temporarily disable editing while an accepted write is pending.
+  const context = JSON.stringify([project.project_id, mediaId, minutesId]);
+  const latestContext = useRef(context); latestContext.current = context;
+  useEffect(() => () => mutation.current?.abort(), [context]);
   const belongsHere = (document: Minutes) => document.project_id === project.project_id
     && (!mediaId || !document.media_file_id || document.media_file_id === mediaId);
   const wrongDocument = Boolean(resource.data && !belongsHere(resource.data));
   const versions = history.data?.items.filter(belongsHere) ?? [];
-  const generationBlocked = action.busy || resource.loading || Boolean(resource.error)
+  const generationBlocked = !canEdit || editorBusy || resource.loading || Boolean(resource.error)
     || capabilities.loading || Boolean(capabilities.error);
   useEffect(() => {
     setValue(wrongDocument ? null : resource.data);
@@ -55,29 +65,43 @@ export function MinutesEditor({
     return () => reportDirty(false);
   }, [dirty, reportDirty]);
   useEffect(() => {
-    reportBusy?.(action.busy);
+    reportBusy?.(editorBusy);
     return () => reportBusy?.(false);
-  }, [action.busy, reportBusy]);
+  }, [editorBusy, reportBusy]);
   useEffect(() => {
-    if (pendingVersion && !dirty && !action.busy && onSelect) {
+    if (pendingVersion && !dirty && !editorBusy && onSelect) {
       setPendingVersion(null);
       onSelect(pendingVersion);
     }
-  }, [pendingVersion, dirty, action.busy, onSelect]);
+  }, [pendingVersion, dirty, editorBusy, onSelect]);
   function update(patch: Partial<Minutes>) {
-    if (value) {
+    if (value && canEdit && !editorBusy && !resource.loading && !resource.error) {
       setValue({ ...value, ...patch });
       setDirty(true);
     }
   }
+  async function persist(load: (signal: AbortSignal) => Promise<Minutes>, success: string) {
+    await action.run(async () => {
+      const request = new AbortController(); mutation.current = request;
+      const current = () => !request.signal.aborted && latestContext.current === context;
+      try {
+        const result = await load(request.signal);
+        if (!current()) return;
+        if (!belongsHere(result)) throw new Error("Biên bản không thuộc dự án hoặc tệp nguồn đã chọn.");
+        setValue(result); setDirty(false);
+        if (onSelect) setPendingVersion(result.minutes_id);
+        history.reload(); notice(success);
+      } catch (cause) { if (current()) throw cause; }
+      finally { if (mutation.current === request) mutation.current = null; }
+    });
+  }
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!value || !project.can_edit || action.busy || resource.loading || resource.error || wrongDocument) return;
-    await action.run(async () => {
-      const result = await api.request<Minutes>(
+    if (!value || !canEdit || editorBusy || resource.loading || resource.error || wrongDocument) return;
+    await persist(signal => api.request<Minutes>(
         "/minutes/" + value.minutes_id,
         {
-          method: "PATCH",
+          method: "PATCH", signal,
           body: {
             meeting_title: value.meeting_title,
             meeting_date: value.meeting_date || null,
@@ -117,13 +141,7 @@ export function MinutesEditor({
             ),
           },
         },
-      );
-      if (!belongsHere(result)) throw new Error("Biên bản không thuộc dự án hoặc tệp nguồn đã chọn.");
-      setValue(result);
-      setDirty(false);
-      if (onSelect) setPendingVersion(result.minutes_id);
-      history.reload();
-    }, "Đã lưu biên bản.");
+      ), "Đã lưu biên bản.");
   }
   if (wrongDocument) return <ErrorBox error="Biên bản không thuộc dự án hoặc tệp nguồn đã chọn." />;
   return (
@@ -136,7 +154,7 @@ export function MinutesEditor({
               ? `Phiên bản ${value.version_no}${dirty ? " · Chưa lưu" : ""}`
               : "Tổng hợp các nội dung quan trọng từ bản ghi"}
           </p>
-          {value && <button type="button" className="button secondary small minutes-download" onClick={() => action.run(() => downloadMinutes(value))}>
+          {value && <button type="button" className="button secondary small minutes-download" disabled={editorBusy} onClick={() => action.run(() => downloadMinutes(value))}>
             <Download size={15} /> Tải Word
           </button>}
         </div>
@@ -151,7 +169,7 @@ export function MinutesEditor({
           >
             <History size={18} />
           </button>
-          {project.can_edit && (
+          {canEdit && (
             <button
               className="button secondary small"
               disabled={generationBlocked}
@@ -162,17 +180,10 @@ export function MinutesEditor({
                   !confirm("Bỏ chỉnh sửa chưa lưu và tạo biên bản mới?")
                 )
                   return;
-                action.run(async () => {
-                  const generated = await api.request<Minutes>(
-                      `/projects/${project.project_id}/minutes/generate${mediaId ? "?media_file_id=" + encodeURIComponent(mediaId) : ""}`,
-                      { method: "POST" },
-                    );
-                  if (!belongsHere(generated)) throw new Error("Biên bản không thuộc dự án hoặc tệp nguồn đã chọn.");
-                  setValue(generated);
-                  setDirty(false);
-                  if (onSelect) setPendingVersion(generated.minutes_id);
-                  history.reload();
-                }, "Đã tạo biên bản. Hãy rà soát nội dung.");
+                void persist(signal => api.request<Minutes>(
+                  `/projects/${project.project_id}/minutes/generate${mediaId ? "?media_file_id=" + encodeURIComponent(mediaId) : ""}`,
+                  { method: "POST", signal },
+                ), "Đã tạo biên bản. Hãy rà soát nội dung.");
               }}
             >
               <RefreshCw size={15} />
@@ -207,7 +218,7 @@ export function MinutesEditor({
               : "Bản trích xuất từ nội dung nguồn."}{" "}
             Hãy rà soát trước khi sử dụng.
           </div>
-          <fieldset disabled={!project.can_edit || action.busy}>
+          <fieldset disabled={!canEdit || editorBusy}>
             <label>
               Tiêu đề cuộc họp
               <input
@@ -254,85 +265,14 @@ export function MinutesEditor({
                 }
               />
             </label>
-            <div className="subsection-heading">
-              <h3>Chủ đề thảo luận</h3>
-              {project.can_edit && (
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={() =>
-                    update({
-                      topics: [
-                        ...value.topics,
-                        { topic_title: "", topic_summary: "" },
-                      ],
-                    })
-                  }
-                >
-                  <Plus size={15} />
-                  Thêm chủ đề
-                </button>
-              )}
-            </div>
-            {value.topics.map((topic, i) => (
-              <div className="nested-card" key={i}>
-                <div className="nested-heading">
-                  <strong>Chủ đề {i + 1}</strong>
-                  <SourceLink ms={!value.media_file_id ? null : topic.source_start_ms} seek={seek} />
-                  {project.can_edit && (
-                    <button
-                      type="button"
-                      className="icon-button danger"
-                      aria-label={"Xóa chủ đề " + (i + 1)}
-                      onClick={() =>
-                        update({
-                          topics: value.topics.filter(
-                            (_, index) => index !== i,
-                          ),
-                        })
-                      }
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  )}
-                </div>
-                <label>
-                  Tên chủ đề
-                  <input
-                    required
-                    value={topic.topic_title}
-                    onChange={(event) =>
-                      update({
-                        topics: value.topics.map((item, index) =>
-                          index === i
-                            ? { ...item, topic_title: event.target.value }
-                            : item,
-                        ),
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  Nội dung
-                  <textarea
-                    rows={3}
-                    value={topic.topic_summary}
-                    onChange={(event) =>
-                      update({
-                        topics: value.topics.map((item, index) =>
-                          index === i
-                            ? { ...item, topic_summary: event.target.value }
-                            : item,
-                        ),
-                      })
-                    }
-                  />
-                </label>
-              </div>
-            ))}
+          </fieldset>
+          <TopicCards key={value.minutes_id} minutes={value} canEdit={canEdit}
+              disabled={action.busy || resource.loading || !!resource.error} seek={seek}
+            reportBusy={setTopicsBusy} onChange={topics => update({ topics })} />
+          <fieldset disabled={!canEdit || editorBusy}>
             <div className="subsection-heading">
               <h3>Quyết định</h3>
-              {project.can_edit && (
+              {canEdit && (
                 <button
                   type="button"
                   className="text-button"
@@ -367,7 +307,7 @@ export function MinutesEditor({
                     }
                   />
                 </label>
-                {project.can_edit && (
+                {canEdit && (
                   <button
                     type="button"
                     className="icon-button danger"
@@ -387,7 +327,7 @@ export function MinutesEditor({
             ))}
             <div className="subsection-heading">
               <h3>Công việc cần thực hiện</h3>
-              {project.can_edit && (
+              {canEdit && (
                 <button
                   type="button"
                   className="text-button"
@@ -416,7 +356,7 @@ export function MinutesEditor({
                 <div className="nested-heading">
                   <strong>Công việc {i + 1}</strong>
                   <SourceLink ms={!value.media_file_id ? null : item.source_start_ms} seek={seek} />
-                  {project.can_edit && (
+                  {canEdit && (
                     <button
                       type="button"
                       className="icon-button danger"
@@ -532,9 +472,9 @@ export function MinutesEditor({
               />
             </label>
           </fieldset>
-          {project.can_edit && (
+          {canEdit && (
             <div className="form-actions">
-              <button className="button" disabled={action.busy || !dirty}>
+              <button className="button" disabled={editorBusy || !dirty}>
                 <Save size={16} />
                 Lưu biên bản
               </button>
@@ -561,7 +501,7 @@ export function MinutesEditor({
                   </div>
                   <button
                     className="button secondary small"
-                    disabled={action.busy}
+                    disabled={editorBusy}
                     onClick={() => {
                       if (
                         !dirty ||
