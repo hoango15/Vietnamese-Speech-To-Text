@@ -45,9 +45,11 @@ def project(conn, user, project_id, write=False, manage=False, deleted=False):
     permission = row['permission']
     if not (admin or owner or permission):
         raise HTTPException(404, 'Không tìm thấy dự án')
-    row['can_manage'] = admin or owner
-    row['can_invite'] = admin or (owner and row['project_scope']=='TEAM')
-    row['can_edit'] = actor['user_role_code'] != 'VIEWER' and (admin or owner or permission == 'EDITOR')
+    delegated = permission == 'PROJECT_MANAGER' and actor['user_role_code'] == 'MEMBER' and not owner
+    row['is_project_manager'] = delegated
+    row['can_manage'] = admin or owner or delegated
+    row['can_invite'] = admin or ((owner or delegated) and row['project_scope']=='TEAM')
+    row['can_edit'] = actor['user_role_code'] != 'VIEWER' and (row['can_manage'] or permission == 'EDITOR')
     if (write and not row['can_edit']) or (manage and not row['can_manage']):
         raise HTTPException(403, 'Bạn không có quyền thay đổi nội dung này')
     if row['deleted_at'] and not row['can_manage']:
@@ -62,7 +64,7 @@ def resource(conn, user, table, id_column, resource_id, write=False, manage=Fals
     if allowed.get(table) != id_column:
         raise ValueError('Unknown resource table')
     row = one(conn, f'SELECT * FROM {table} WHERE {id_column}=%s', (resource_id,))
-    if not row:
+    if not row or row.get('trashed_at'):
         raise HTTPException(404, 'Không tìm thấy dữ liệu')
     project(conn,user,row['project_id'],write=write,manage=manage)
     return row
