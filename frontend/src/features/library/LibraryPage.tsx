@@ -1,3 +1,4 @@
+import { useFilterList } from "../../shared/ui/ListFilters";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowDownToLine, ArrowRight, Search } from "lucide-react";
@@ -7,17 +8,17 @@ import { bytes, date } from "../../shared/lib/format";
 import { Empty, ErrorBox, Loading, MobileDetails, PageTitle, Pagination } from "../../shared/ui/components";
 import { useAction } from "../../shared/hooks/useAction";
 import { useResource } from "../../shared/hooks/useResource";
+import { downloadMinutes } from "../projects/minutes/downloadMinutes";
 
 export function LibraryPage({ kind }: { kind: "minutes" | "subtitles" }) {
   const minutes = kind === "minutes",
     [page, setPage] = useState(1),
     [q, setQ] = useState(""),
     action = useAction();
-  const { data, error, loading, reload } = useResource<
+  const { data, error, loading, reload, filters } = useFilterList<
     List<Minutes | ExportFile>
   >(
-    `/library/${minutes ? "minutes" : "subtitles"}?q=${encodeURIComponent(q)}&page=${page}`,
-  );
+    `/library/${minutes ? "minutes" : "subtitles"}?q=${encodeURIComponent(q)}&page=${page}`, [["project_title","Dự án"], minutes ? ["meeting_date","Ngày họp","date"] : ["export_kind_code","Định dạng"],["created_at","Ngày tạo","date"]], () => setPage(1));
   return (
     <>
       <PageTitle
@@ -42,6 +43,7 @@ export function LibraryPage({ kind }: { kind: "minutes" | "subtitles" }) {
           />
         </div>
       </div>
+      {filters}
       {error ? (
         <ErrorBox error={error} retry={reload} />
       ) : loading ? (
@@ -84,6 +86,7 @@ export function LibraryPage({ kind }: { kind: "minutes" | "subtitles" }) {
                       <td className="desktop-column">{item.project_title}</td>
                       <td className="desktop-column">{date(item.created_at)}</td>
                       <td>
+                        <div className="row-actions">
                         <Link
                           className="text-link"
                           to={`/projects/${item.project_id}?tab=minutes${item.media_file_id ? `&media=${encodeURIComponent(item.media_file_id)}` : ""}&minutes=${encodeURIComponent(item.minutes_id)}`}
@@ -91,6 +94,11 @@ export function LibraryPage({ kind }: { kind: "minutes" | "subtitles" }) {
                           Mở biên bản
                           <ArrowRight size={15} />
                         </Link>
+                        <button type="button" className="button secondary small" disabled={action.busy}
+                          onClick={() => action.run(() => downloadMinutes(item))}>
+                          <ArrowDownToLine size={16} /> Tải xuống Word
+                        </button>
+                        </div>
                       </td>
                     </tr>
                   );

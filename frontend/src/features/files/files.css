@@ -1,4 +1,6 @@
 .stats-grid.files-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 26px; }
+.files-kind-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 15px; }
+.files-kind-tabs button[aria-selected="true"] { background: #e0f4ee; color: #125b4c; }
 .files-table-heading { padding: 22px; margin: 0; border-bottom: 1px solid var(--border); }
 .files-table-heading p { margin-top: 5px; font-size: 12px; }
 .file-name-button { border: 0; padding: 0; background: none; text-align: left; font-weight: 600; color: var(--heading); }

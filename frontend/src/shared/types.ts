@@ -178,6 +178,8 @@ export interface Minutes {
     topic_title: string;
     topic_summary: string;
     source_start_ms?: number | null;
+    source_speaker?: string | null;
+    evidence?: { text: string; quote?: string; start_ms?: number | null; end_ms?: number | null; source_start_ms?: number | null }[];
   }[];
   decisions: { decision_text: string; source_start_ms?: number | null }[];
   action_items: {
@@ -215,6 +217,8 @@ export interface FileRecord {
   size: number;
   created_at: string;
   download_url: string;
+  delete_url?: string | null;
+  trashed_at?: string | null;
 }
 
 export interface Capabilities {
