@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { History, Play } from "lucide-react";
 import { api } from "../../../shared/api/client";
 import type { Capabilities, Job, List, Media, Project } from "../../../shared/types";
 import { ErrorBox } from "../../../shared/ui/components";
+import { useNotice } from "../../../shared/ui/NoticeProvider";
 import { useAction } from "../../../shared/hooks/useAction";
 import { useResource } from "../../../shared/hooks/useResource";
 import { message } from "../../../shared/lib/errors";
@@ -54,7 +55,7 @@ export function ProcessPanel({ project, media, onComplete, disabled = false }: {
     [diarization, setDiarization] = useState(false),
     [speakerCount, setSpeakerCount] = useState(""),
     [validation, setValidation] = useState(""),
-    [checkoutUrl, setCheckoutUrl] = useState(""),
+    [checkout, setCheckout] = useState<{ context: string; url: string } | null>(null),
     [lastJob, setLastJob] = useState<Job | null>(null),
     action = useAction();
   const image = media?.media_kind_code === "ORIGINAL_IMAGE",
@@ -64,6 +65,13 @@ export function ProcessPanel({ project, media, onComplete, disabled = false }: {
     currentJob = localJob && ["QUEUED", "RUNNING"].includes(localJob.job_status_code) ? localJob :
       jobs.data.find(job => job.media_file_id === media?.media_file_id && job.job_id !== localJob?.job_id) ?? localJob,
     active = !!currentJob && ["QUEUED", "RUNNING"].includes(currentJob.job_status_code);
+  const notice = useNotice();
+  const context = JSON.stringify([project.project_id, media?.media_file_id, project.can_edit, project.deleted_at, disabled,
+    glossary, minutes, separateSpeakers, speakerCount]);
+  const latestContext = useRef(context), submission = useRef<AbortController | null>(null);
+  latestContext.current = context;
+  useEffect(() => { setCheckout(null); return () => submission.current?.abort(); }, [context]);
+  const checkoutUrl = checkout?.context === context ? checkout.url : "";
   return <section className="processing-card" aria-label="Xử lý nội dung">
     <div className="section-heading"><h3>Xử lý nội dung</h3><span className="badge">{image ? "OCR" : "ASR"}</span></div>
     {capabilities.error && <ErrorBox error={capabilities.error} retry={capabilities.reload} />}
@@ -99,6 +107,7 @@ export function ProcessPanel({ project, media, onComplete, disabled = false }: {
       {minutes && capabilities.data?.llm && <p className="provider-note">Tổ chức đã bật LLM. Nội dung bản ghi có thể được gửi đến nhà cung cấp đã cấu hình.</p>}
       <button className="button full-width" disabled={disabled || action.busy || active || jobs.loading || !!jobs.error || !media || !supported}
         onClick={() => {
+          if (disabled || action.busy || active || jobs.loading || jobs.error || !media || !supported || !project.can_edit || project.deleted_at) return;
           if (!image && !minutes && !separateSpeakers) {
             setValidation("Chọn ít nhất một tùy chọn: phân biệt người nói hoặc tạo biên bản.");
             return;
@@ -110,19 +119,26 @@ export function ProcessPanel({ project, media, onComplete, disabled = false }: {
           setValidation("");
           action.run(async () => {
             if (!media) return;
+            const request = new AbortController(); submission.current = request;
+            const current = () => !request.signal.aborted && latestContext.current === context;
             try {
-            setLastJob(await startProcessing(project.project_id, {
-              media_file_id: media.media_file_id,
-              ...(glossary ? { glossary_id: glossary } : {}),
-              is_minutes_requested: minutes && !image,
-              is_diarization_requested: separateSpeakers,
-              ...(separateSpeakers && speakerCount.trim() ? { expected_speaker_count: Number(speakerCount) } : {}),
-            }));
+              const created = await startProcessing(project.project_id, {
+                media_file_id: media.media_file_id,
+                ...(glossary ? { glossary_id: glossary } : {}),
+                is_minutes_requested: minutes && !image,
+                is_diarization_requested: separateSpeakers,
+                ...(separateSpeakers && speakerCount.trim() ? { expected_speaker_count: Number(speakerCount) } : {}),
+              }, request.signal);
+              if (!current()) return;
+              if (!created?.job_id || created.project_id !== project.project_id || created.media_file_id !== media.media_file_id)
+                throw new Error("Máy chủ trả về tác vụ không khớp tệp nguồn. Hãy kiểm tra lịch sử xử lý.");
+              setLastJob(created); notice("Đã đưa yêu cầu vào hàng chờ.");
             } catch (error) {
-              if (error instanceof PaymentRequiredError) setCheckoutUrl(error.checkoutUrl);
+              if (!current()) return;
+              if (error instanceof PaymentRequiredError) setCheckout({ context, url: error.checkoutUrl });
               throw error;
-            }
-          }, "Đã đưa yêu cầu vào hàng chờ.");
+            } finally { if (submission.current === request) submission.current = null; }
+          });
         }}><Play size={16} />{action.busy ? "Đang tạo yêu cầu…" : image ? "Nhận dạng văn bản" : "Bắt đầu xử lý"}</button>
       {media && supported === false && <p className="small-text danger">Máy chủ chưa cấu hình khả năng này.</p>}
       {checkoutUrl && <p><Link className="button secondary" to={checkoutUrl}>Xem báo giá và xác nhận xử lý</Link></p>}

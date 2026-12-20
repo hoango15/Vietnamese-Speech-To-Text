@@ -101,12 +101,12 @@ export class PaymentRequiredError extends Error {
   }
 }
 
-export async function startProcessing(projectId: string, body: JobRequest): Promise<Job> {
+export async function startProcessing(projectId: string, body: JobRequest, signal?: AbortSignal): Promise<Job> {
   if (body.billing_mode === "paid" && body.confirmed_credits === undefined) {
     throw new PaymentRequiredError(projectId, body, "Hãy xem báo giá và xác nhận số điểm trước khi xử lý.");
   }
   try {
-    return await api.request<Job>(`/projects/${projectId}/jobs`, { method: "POST", body });
+    return await api.request<Job>(`/projects/${projectId}/jobs`, { method: "POST", body, signal });
   } catch (error) {
     if (error instanceof ApiError && error.status === 402) throw new PaymentRequiredError(projectId, body, error.message);
     throw error;
