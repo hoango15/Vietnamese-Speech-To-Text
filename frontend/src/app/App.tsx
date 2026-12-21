@@ -24,8 +24,6 @@ const PaymentResultPage = lazy(() => import("../features/payments/PaymentResultP
 const DemoPaymentPage = lazy(() => import("../features/payments/DemoQr"));
 const FilesPage = lazy(() => import("../features/files/FilesPage").then(module => ({ default: module.FilesPage })));
 const LibraryPage = lazy(() => import("../features/library/LibraryPage").then(module => ({ default: module.LibraryPage })));
-const AdminGuard = lazy(() => import("../features/admin/AdminGuard").then(module => ({ default: module.AdminGuard })));
-const CompanyGuard = lazy(() => import("../features/admin/AdminGuard").then(module => ({ default: module.CompanyGuard })));
 
 function WorkspaceSection({ section }: { section: WorkspaceDestination }) {
   const { user } = useAuth();
@@ -75,9 +73,7 @@ export default function App() {
           { path: "payments/history", element: <PaymentPage /> },
           { path: "payments/:paymentId", element: <PaymentResultPage /> },
           { path: "payment-result", element: <PaymentResultPage /> },
-          { path: "admin/*", element: <AdminGuard /> },
-          { path: "company", element: <CompanyGuard /> },
-          ...workspaceSections.filter((section) => !["/", "/my-projects", "/glossaries", "/search", "/profile", "/settings", "/notifications", "/payments", "/files", "/library/minutes", "/library/subtitles", "/admin", "/company"].includes(section.path)).map((section) => ({
+          ...workspaceSections.filter((section) => !["/", "/my-projects", "/glossaries", "/search", "/profile", "/settings", "/notifications", "/payments", "/files", "/library/minutes", "/library/subtitles"].includes(section.path)).map((section) => ({
             path: section.path === "/projects" ? "projects/*" : section.path.slice(1),
             element: <WorkspaceSection section={section} />,
           })),
