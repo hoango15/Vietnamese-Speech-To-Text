@@ -95,6 +95,7 @@ it("lets the current owner transfer the company to one of its members", async ()
 it("lets admin search a registered email and choose an account to become company owner", async () => {
   const host = await mount("ADMIN", true, "/admin/companies");
   expect(host.querySelector("h1")?.textContent).toBe("Công ty");
+  expect(host.querySelector('aside a[href="/admin/companies"]')).not.toBeNull();
   await act(() => button("Tạo công ty").click());
   const dialog = document.querySelector("dialog")!;
   const search = dialog.querySelector<HTMLInputElement>('input[aria-label="Tìm chủ công ty bằng email"]')!;
@@ -120,6 +121,12 @@ it("lets the company owner add a member by registered email", async () => {
   expect(requests.find(r => r.path === "/api/companies/c1/members" && r.method === "POST")?.body)
     .toEqual({ email: "new.member@example.com" });
   expect(document.querySelector("dialog")).toBeNull();
+});
+it("shows independent membership on profile without requesting company management", async () => {
+  const host = await mount("MEMBER", false, "/profile");
+  expect(host.querySelector<HTMLInputElement>('[aria-label="Công ty"]')?.value).toBe("Chưa thuộc công ty");
+  expect(requests.some(r => r.path.startsWith("/api/companies"))).toBe(false);
+  expect(host.querySelector<HTMLInputElement>('[aria-label="ID công ty"]')?.value).toBe("");
 });
 it("sends the selected company when admin creates a company project", async () => {
   await mount("ADMIN", true, "/projects");

@@ -119,6 +119,7 @@ it("keeps all admin roles and audit available to an admin", async () => {
   const host = await mount("ADMIN", "/admin/users");
   expect(host.querySelector("h1")?.textContent).toBe("Người dùng & phân quyền");
   expect([...host.querySelector<HTMLSelectElement>('[aria-label="Vai trò Nhân viên"]')!.options].map(o => o.value)).toContain("ADMIN");
+  expect(host.querySelector('aside a[href="/admin/audit-logs"]')).not.toBeNull();
 });
 it("links ADMIN directly to personal project member management", async () => {
   projectScope = "PERSONAL";
