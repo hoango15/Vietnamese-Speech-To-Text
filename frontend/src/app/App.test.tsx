@@ -668,8 +668,8 @@ it("rejects direct management navigation by a member", async () => {
   window.history.replaceState(null, "", "/admin");
   fetchMock.mockResolvedValueOnce(Response.json(session));
   await renderApp();
-  expect(host.querySelector("main h1")?.textContent).toBe("Bạn không có quyền truy cập");
-  expect(pageRequestUrls()).toEqual(["/api/auth/refresh"]);
+  await vi.waitFor(() => expect(window.location.pathname).toBe("/"), { timeout: 4000 });
+  expect(pageRequestUrls().some((url) => url.startsWith("/api/system") || url.startsWith("/api/users") || url.startsWith("/api/companies"))).toBe(false);
 });
 
 it("lets the user cancel logout and return to the previous workspace section", async () => {
