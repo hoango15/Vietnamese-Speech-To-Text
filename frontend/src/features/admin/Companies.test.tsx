@@ -1,170 +1,164 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
-import { AdminConsole } from "./AdminConsole";
-import { AdminGuard, CompanyGuard } from "./AdminGuard";
-import { CompanyProjectsPanel } from "./CompanyProjectsPanel";
-import { AuthContext } from "../auth/AuthProvider";
-import { NoticeProvider } from "../../shared/ui/NoticeProvider";
-import type { Role, User } from "../../shared/types";
+import App from "../../app/App";
+import { waitForPage } from "../../test/waitForPage";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 const roots: ReturnType<typeof createRoot>[] = [];
-let requests: string[] = [];
-
-const baseUser: User = {
-  user_id: "u1",
-  email: "owner@example.com",
-  full_name: "Chủ công ty",
-  user_role_code: "COMPANY_OWNER",
-  is_active: true,
-  created_at: "2026-11-06T00:00:00Z",
-};
-
+let requests: { path: string; method: string; body: Record<string, unknown> }[] = [];
+let addFails = false;
+const company = { company_id: "c1", company_name: "Công ty Sao Mai", owner_user_id: "owner", owner_name: "Chủ công ty", owner_email: "owner@example.com", member_count: 1, project_count: 0, created_at: "2026-11-06T00:00:00Z" };
 afterEach(async () => {
   for (const root of roots.splice(0)) await act(() => root.unmount());
-  document.body.innerHTML = "";
-  vi.unstubAllGlobals();
-  requests = [];
+  document.body.innerHTML = ""; vi.unstubAllGlobals(); requests = []; addFails = false;
 });
-
-function LocationEcho() {
-  const loc = useLocation();
-  return <div data-location={loc.pathname + loc.search} />;
-}
-
-async function mountRoute(role: Role, path: string, companyId: string | null = null) {
-  vi.stubGlobal("fetch", async (url: string) => {
-    requests.push(url);
-    if (url.startsWith("/api/companies?")) {
-      return Response.json({
-        items: [{ company_id: "c1", company_name: "Công ty Sao Mai" }],
-        total: 1,
-      });
+async function mount(role: string, hasCompany = true, path = "/admin", ownsCompany = hasCompany) {
+  let blocked = false, created = ownsCompany, memberPresent = true;
+  const user = { user_id: "owner", email: "owner@example.com", full_name: "Chủ công ty", user_role_code: role, is_active: true, created_at: company.created_at, company_id: hasCompany ? "c1" : null, company_name: hasCompany ? company.company_name : null, company_projects_enabled: true };
+  vi.stubGlobal("confirm", () => true);
+  vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
+    const method = options.method ?? "GET", body = options.body ? JSON.parse(String(options.body)) : {};
+    requests.push({ path, method, body });
+    if (path === "/api/auth/refresh") return Response.json({ access_token: "token", user });
+    if (path === "/api/auth/me") return Response.json({ ...user, company_id: created ? "c1" : null });
+    if (path === "/api/companies" && method === "POST") { created = true; return Response.json(company, { status: 201 }); }
+    if (path === "/api/companies/c1/owner" && method === "PATCH") {
+      created = false;
+      return Response.json({ ...company, owner_user_id: body.owner_user_id });
     }
-    if (url.startsWith("/api/users?")) {
-      return Response.json({
-        items: [{ ...baseUser, user_id: "m1", full_name: "Nhân viên", user_role_code: "MEMBER", company_id: "c1" }],
-        total: 1,
-      });
-    }
-    if (url === "/api/organizations/current") {
-      return Response.json({ organization_id: "o1", organization_name: "Workspace" });
-    }
-    if (url.startsWith("/api/projects?")) {
-      return Response.json({
-        items: [{
-          project_id: "p1",
-          project_title: "Dự án Sao Mai",
-          language_code: "vi",
-          project_scope: "TEAM",
-          owner_user_id: "u1",
-          owner_name: "Chủ công ty",
-          can_manage: true,
-          can_invite: true,
-          can_edit: true,
-          member_count: 2,
-          project_status_code: "READY",
-          updated_at: "2026-11-06T00:00:00Z",
-        }],
-        total: 1,
-      });
-    }
+    if (path.startsWith("/api/companies?") || path === "/api/companies") return Response.json({ items: created ? [company] : [], total: created ? 1 : 0 });
+    if (path === "/api/companies/c1/members/m1" && method === "PATCH") blocked = !body.company_projects_enabled;
+    if (path === "/api/companies/c1/members/m1" && method === "DELETE") { memberPresent = false; return Response.json({ ok: true }); }
+    if (path === "/api/companies/c1/members" && method === "POST" && addFails) return Response.json({ detail: "Thành viên đã thuộc công ty khác" }, { status: 409 });
+    if (path.startsWith("/api/companies/c1/members")) return Response.json({ items: memberPresent ? [{ ...user, user_id: "m1", full_name: "Thành viên công ty", email: "member@example.com", user_role_code: "MEMBER", company_projects_enabled: !blocked }] : [], total: memberPresent ? 1 : 0 });
+    if (path.startsWith("/api/users?")) return Response.json({ items: [{ ...user, company_id: null, user_role_code: path.includes("role=COMPANY_OWNER") ? "COMPANY_OWNER" : "MEMBER" }], total: 1 });
+    if (path === "/api/dashboard") return Response.json({ stats: {}, projects: [], activities: [] });
     return Response.json({ items: [], total: 0 });
   });
-
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  roots.push(root);
-  const user: User = { ...baseUser, user_role_code: role, company_id: companyId };
-  await act(async () => {
-    root.render(
-      <MemoryRouter initialEntries={[path]}>
-        <NoticeProvider>
-          <AuthContext.Provider value={{ user, update: () => {}, sessionEnded: false }}>
-            <Routes>
-              <Route path="/" element={<LocationEcho />} />
-              <Route path="/projects" element={<LocationEcho />} />
-              <Route path="/company" element={<CompanyGuard />} />
-              <Route path="/admin/*" element={<AdminGuard />} />
-              <Route path="/console/*" element={<AdminConsole />} />
-            </Routes>
-          </AuthContext.Provider>
-        </NoticeProvider>
-      </MemoryRouter>
-    );
-  });
+  window.history.replaceState(null, "", path);
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host); roots.push(root); await act(async () => root.render(<App />));
+  await waitForPage(host);
   return host;
 }
-
-it("shows empty company state for a company owner without an assigned company", async () => {
-  const host = await mountRoute("COMPANY_OWNER", "/company", null);
-  expect(host.querySelector("h1")?.textContent).toBe("Quản trị công ty");
-  expect(host.textContent).toContain("Tài khoản chưa thuộc công ty");
-});
-
-it("redirects a company owner with an assigned company to scoped team projects", async () => {
-  const host = await mountRoute("COMPANY_OWNER", "/company", "c1");
-  expect(host.querySelector("[data-location]")?.getAttribute("data-location")).toBe("/projects?scope=TEAM&company_id=c1");
-});
-
-it.each(["ADMIN", "MEMBER", "VIEWER"] as Role[])("denies the owner-only company route to %s", async role => {
-  const host = await mountRoute(role, "/company", "c1");
-  expect(host.querySelector("[data-location]")?.getAttribute("data-location")).toBe("/");
-});
-
-it("lets admin filter users by company on the admin users route", async () => {
-  const host = await mountRoute("ADMIN", "/admin/users");
-  expect(requests.some(u => u === "/api/companies?page_size=100")).toBe(true);
-  const select = host.querySelector<HTMLSelectElement>('select[aria-label="Lọc công ty"]')!;
-  expect(select).not.toBeNull();
+const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === text)!;
+async function change(element: HTMLInputElement | HTMLSelectElement, value: string) {
   await act(() => {
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, "c1");
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    const proto = element instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLSelectElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(element, value);
+    element.dispatchEvent(new Event(element instanceof HTMLInputElement ? "input" : "change", { bubbles: true }));
   });
-  const lastUsersReq = requests.filter(u => u.startsWith("/api/users?")).at(-1)!;
-  expect(new URL(lastUsersReq, "http://local").searchParams.get("company_id")).toBe("c1");
+}
+it("explains missing ownership without offering another company to an existing member", async () => {
+  const host = await mount("COMPANY_OWNER", true, "/company", false);
+  expect(host.textContent).toContain("Chưa được giao quản lý công ty");
+  expect(host.textContent).toContain("Liên hệ quản trị viên");
+  expect(button("Tạo công ty")).toBeUndefined();
+  expect(host.querySelector('aside a[href="/my-projects"]')).not.toBeNull();
+  expect(host.querySelector('aside a[href="/"]')).not.toBeNull();
+});
+it("lets a company owner create their first company and refresh membership", async () => {
+  const host = await mount("COMPANY_OWNER", false);
+  expect(host.querySelector("h1")?.textContent).toBe("Quản trị công ty");
+  await act(() => button("Tạo công ty").click());
+  const dialog = host.ownerDocument.querySelector("dialog")!;
+  await change(dialog.querySelector<HTMLInputElement>('[name="company_name"]')!, "Công ty Sao Mai");
+  expect(dialog.querySelector('[name="owner_user_id"]')).toBeNull();
+  await act(async () => dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(requests.find(r => r.method === "POST" && r.path === "/api/companies")?.body).toEqual({ company_name: "Công ty Sao Mai" });
+  expect(host.textContent).toContain("Công ty Sao Mai");
+  expect(requests.some(r => r.path === "/api/auth/me")).toBe(true);
+});
+it("blocks company participation without global account or role controls", async () => {
+  const host = await mount("COMPANY_OWNER");
+  expect(host.textContent).toContain("Thành viên công ty");
+  expect(host.querySelector('[aria-label="Vai trò Thành viên công ty"]')).toBeNull();
+  expect(button("Khóa")).toBeUndefined();
+  await act(async () => button("Chặn tham gia").click());
+  expect(requests.find(r => r.path === "/api/companies/c1/members/m1" && r.method === "PATCH")?.body).toEqual({ company_projects_enabled: false });
+  expect(host.textContent).toContain("Đã chặn tham gia");
+  expect(button("Bỏ chặn")).toBeDefined();
+  expect(requests.some(r => /\/users\/.*\/(status|role)/.test(r.path))).toBe(false);
+});
+it("lets the current owner transfer the company to one of its members", async () => {
+  await mount("COMPANY_OWNER", true, "/company");
+  await act(() => button("Đổi chủ công ty").click());
+  const dialog = document.querySelector("dialog")!;
+  await change(dialog.querySelector<HTMLSelectElement>('[name="owner_user_id"]')!, "m1");
+  await act(async () => dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(requests.some(r => r.path.startsWith("/api/companies/c1/members?active=true&"))).toBe(true);
+  expect(requests.find(r => r.path === "/api/companies/c1/owner" && r.method === "PATCH")?.body).toEqual({ owner_user_id: "m1" });
+  expect(document.querySelector("dialog")).toBeNull();
+});
+it("lets admin search a registered email and choose an account to become company owner", async () => {
+  const host = await mount("ADMIN", true, "/admin/companies");
+  expect(host.querySelector("h1")?.textContent).toBe("Công ty");
+  await act(() => button("Tạo công ty").click());
+  const dialog = document.querySelector("dialog")!;
+  const search = dialog.querySelector<HTMLInputElement>('input[aria-label="Tìm chủ công ty bằng email"]')!;
+  expect(search).not.toBeNull();
+  await change(search, "owner@example.com");
+  const query = new URL(requests.filter(r => r.path.startsWith("/api/users?")).at(-1)!.path, "http://localhost").searchParams;
+  expect(query.get("q")).toBe("owner@example.com");
+  expect(query.get("available_company_owner")).toBe("true");
+  expect(query.has("role")).toBe(false);
+  expect(dialog.textContent).toContain("tự được gán vai trò Chủ công ty");
+  await change(dialog.querySelector<HTMLInputElement>('[name="company_name"]')!, "Công ty mới");
+  await change(dialog.querySelector<HTMLSelectElement>('[name="owner_user_id"]')!, "owner");
+  await act(async () => dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(requests.find(r => r.path === "/api/companies" && r.method === "POST")?.body).toEqual({ company_name: "Công ty mới", owner_user_id: "owner" });
 });
 
-it("loads company-scoped projects and links to member management", async () => {
-  vi.stubGlobal("fetch", async (url: string) => {
-    requests.push(url);
-    return Response.json({
-      items: [{
-        project_id: "p1",
-        project_title: "Dự án Sao Mai",
-        language_code: "vi",
-        project_scope: "TEAM",
-        owner_user_id: "u1",
-        owner_name: "Chủ công ty",
-        can_manage: true,
-        can_invite: true,
-        can_edit: true,
-        member_count: 2,
-        project_status_code: "READY",
-        updated_at: "2026-11-06T00:00:00Z",
-      }],
-      total: 1,
-    });
-  });
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  roots.push(root);
-  await act(async () => {
-    root.render(
-      <MemoryRouter>
-        <CompanyProjectsPanel owned={false} companyId="c1" />
-      </MemoryRouter>
-    );
-  });
-  const req = requests.find(u => u.startsWith("/api/projects?"))!;
-  const params = new URL(req, "http://local").searchParams;
-  expect(params.get("scope")).toBe("TEAM");
-  expect(params.get("company_id")).toBe("c1");
-  const link = [...host.querySelectorAll<HTMLAnchorElement>("a")].find(a => a.textContent?.includes("Quản lý thành viên"));
-  expect(link?.getAttribute("href")).toBe("/projects/p1?tab=members");
+it("lets the company owner add a member by registered email", async () => {
+  await mount("COMPANY_OWNER");
+  await act(() => button("Thêm thành viên").click());
+  const email = document.querySelector<HTMLInputElement>('dialog input[name="email"]')!;
+  await change(email, "new.member@example.com");
+  await act(async () => email.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(requests.find(r => r.path === "/api/companies/c1/members" && r.method === "POST")?.body)
+    .toEqual({ email: "new.member@example.com" });
+  expect(document.querySelector("dialog")).toBeNull();
+});
+it("sends the selected company when admin creates a company project", async () => {
+  await mount("ADMIN", true, "/projects");
+  await act(() => button("Tạo dự án").click());
+  const dialog = document.querySelector("dialog")!;
+  const scope = dialog.querySelector<HTMLSelectElement>('[name="project_scope"]');
+  expect(scope).not.toBeNull();
+  await change(scope!, "TEAM");
+  await change(dialog.querySelector<HTMLSelectElement>('[name="company_id"]')!, "c1");
+  await change(dialog.querySelector<HTMLInputElement>('[name="project_title"]')!, "Dự án công ty mới");
+  await act(async () => dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  const request = requests.find(r => r.path === "/api/projects" && r.method === "POST");
+  expect(request?.body.company_id).toBe("c1");
+  expect(request?.body.project_scope).toBe("TEAM");
+});
+it("keeps company scope while searching projects and filters by company for admin", async () => {
+  const host = await mount("ADMIN", true, "/projects?scope=TEAM");
+  const filter = host.querySelector<HTMLSelectElement>('[aria-label="Lọc công ty"]');
+  expect(filter).not.toBeNull();
+  await change(filter!, "c1");
+  await change(host.querySelector<HTMLInputElement>('[aria-label="Tìm kiếm dự án"]')!, "họp");
+  const query = new URL(requests.filter(r => r.path.startsWith("/api/projects?")).at(-1)!.path, "http://local").searchParams;
+  expect(query.get("scope")).toBe("TEAM");
+  expect(query.get("company_id")).toBe("c1");
+  expect(query.get("q")).toBe("họp");
+});
+it("removes company membership after confirmation and refreshes the member list", async () => {
+  const host = await mount("COMPANY_OWNER");
+  await act(async () => button("Gỡ khỏi công ty").click());
+  expect(requests.some(r => r.method === "DELETE" && r.path === "/api/companies/c1/members/m1")).toBe(true);
+  expect(host.textContent).not.toContain("Thành viên công ty" + "member@example.com");
+  expect(host.textContent).toContain("Chưa có thành viên");
+});
+it("keeps the entered email when adding a member is rejected", async () => {
+  await mount("COMPANY_OWNER"); addFails = true;
+  await act(() => button("Thêm thành viên").click());
+  const email = document.querySelector<HTMLInputElement>('dialog input[name="email"]')!;
+  await change(email, "foreign@example.com");
+  await act(async () => email.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(document.querySelector<HTMLInputElement>('dialog input[name="email"]')?.value).toBe("foreign@example.com");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Thành viên đã thuộc công ty khác");
 });
