@@ -57,12 +57,15 @@ def test_project_collaborator_visibility_never_grants_deletion(api, accounts):
         other_id = insert_log(conn, owner, marker, 'project', project_id, owner['company_id'])
         own_id = insert_log(conn, actor, marker, 'project', project_id, owner['company_id'])
     listing = api.get('/api/audit-logs', headers=actor['headers'], params={'q': marker}).json()
-    assert listing['total'] == 2 and listing['deletable_total'] == 1
-    assert {r['audit_log_id']: r['can_delete'] for r in listing['items']} == {own_id: True, other_id: False}
+    assert listing['total'] == 1 and listing['deletable_total'] == 1
+    assert {r['audit_log_id']: r['can_delete'] for r in listing['items']} == {own_id: True}
+    for account, expected in ((actor, {own_id}), (owner, {own_id, other_id}), (accounts['admin'], {own_id, other_id})):
+        rows = api.get(f'/api/projects/{project_id}/activities', headers=account['headers']).json()['items']
+        assert {r['audit_log_id'] for r in rows if r['action_name'] == marker} == expected
     assert api.delete(f'/api/audit-logs/{other_id}', headers=actor['headers']).status_code == 404
     assert api.delete(f'/api/audit-logs/{own_id}', headers=actor['headers']).status_code == 200
     assert api.delete(f'/api/audit-logs/{own_id}', headers=actor['headers']).status_code == 404
-    assert api.get('/api/audit-logs', headers=actor['headers'], params={'q': marker}).json()['total'] == 1
+    assert api.get('/api/audit-logs', headers=actor['headers'], params={'q': marker}).json()['total'] == 0
 
 
 def test_clear_activity_deletes_all_matching_pages_and_keeps_collaborator_rows(api, accounts):
@@ -80,7 +83,7 @@ def test_clear_activity_deletes_all_matching_pages_and_keeps_collaborator_rows(a
     assert response.status_code == 200, response.text
     assert response.json() == {'ok': True, 'deleted': 25}
     remaining = api.get('/api/audit-logs', headers=actor['headers'], params={'q': project_id, 'action': 'REMOVE'}).json()
-    assert remaining['total'] == 1 and remaining['deletable_total'] == 0
+    assert remaining['total'] == 0 and remaining['deletable_total'] == 0
     assert api.delete('/api/audit-logs', headers=actor['headers'], params={'q': project_id, 'action': 'REMOVE'}).json() == {'ok': True, 'deleted': 0}
     with connection() as conn:
         assert one(conn, 'SELECT 1 FROM audit_log WHERE audit_log_id=%s', (keep,))
@@ -99,9 +102,8 @@ def test_company_deletion_follows_actual_ownership_and_not_role_or_membership(ap
     assert api.delete(f'/api/audit-logs/{foreign_company}', headers=owner['headers']).status_code == 404
     assert api.delete(f'/api/audit-logs/{private_log}', headers=owner['headers']).status_code == 404
     listing = api.get('/api/audit-logs', headers=owner['headers'], params={'q': marker}).json()
-    assert listing['deletable_total'] == 2
-    assert {r['audit_log_id'] for r in listing['items'] if r['can_delete']} == {company_log, own_log}
-    assert api.delete('/api/audit-logs', headers=owner['headers'], params={'q': marker}).json() == {'ok': True, 'deleted': 2}
+    assert listing['deletable_total'] == 0 and listing['items'] == []
+    assert api.delete('/api/audit-logs', headers=owner['headers'], params={'q': marker}).json() == {'ok': True, 'deleted': 0}
     with connection() as conn:
         assert one(conn, 'SELECT 1 FROM audit_log WHERE audit_log_id=%s', (private_log,))
 
