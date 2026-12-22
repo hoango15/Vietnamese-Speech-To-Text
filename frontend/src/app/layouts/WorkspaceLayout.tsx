@@ -3,6 +3,7 @@ import { Link, Navigate, NavLink, Outlet, matchPath, useLocation, useNavigate } 
 import { AudioLines, Bell, ChevronRight, LogOut, Menu, Search, X } from "lucide-react";
 import { useAuth } from "../../features/auth/AuthProvider";
 import { Avatar, Loading } from "../../shared/ui/components";
+import { ThemeToggle } from "../../shared/ui/ThemeProvider";
 import { Assistant } from "../../features/assistant/Assistant";
 import { managementNavigation, workspaceNavigation, workspaceSections } from "./navigation";
 import "./workspace.css";
@@ -182,6 +183,7 @@ export function WorkspaceLayout() {
               />
               <kbd>↵</kbd>
             </form>
+            <ThemeToggle />
             <Link className="notification-button icon-button" to="/notifications" aria-label="Thông báo">
               <Bell size={20} />
               {unreadNotifications > 0 && <span className="notification-count-badge" aria-label={`${unreadNotifications} thông báo chưa đọc`}>{unreadNotifications > 99 ? "99+" : unreadNotifications}</span>}

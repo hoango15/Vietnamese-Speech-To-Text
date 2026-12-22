@@ -17,6 +17,7 @@ import { NotificationsPage } from "../features/notifications/NotificationsPage";
 import { LogoutPage } from "../features/auth/LogoutPage";
 import { Loading } from "../shared/ui/components";
 import { NoticeProvider } from "../shared/ui/NoticeProvider";
+import { ThemeProvider } from "../shared/ui/ThemeProvider";
 import { WorkspaceLayout } from "./layouts/WorkspaceLayout";
 import { workspaceSections, type WorkspaceDestination } from "./layouts/navigation";
 const PaymentPage = lazy(() => import("../features/payments/PaymentPage").then(module => ({ default: module.PaymentPage })));
@@ -84,14 +85,16 @@ export default function App() {
   );
 
   return (
-    <NoticeProvider>
-      <AuthProvider>
-        {(ready) => ready ? (
-          <RouterProvider router={router} />
-        ) : (
-          <div className="boot"><Loading /></div>
-        )}
-      </AuthProvider>
-    </NoticeProvider>
+    <ThemeProvider>
+      <NoticeProvider>
+        <AuthProvider>
+          {(ready) => ready ? (
+            <RouterProvider router={router} />
+          ) : (
+            <div className="boot"><Loading /></div>
+          )}
+        </AuthProvider>
+      </NoticeProvider>
+    </ThemeProvider>
   );
 }

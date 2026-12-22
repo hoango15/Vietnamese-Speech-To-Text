@@ -8,6 +8,7 @@ import { AudioLines, ChevronRight, FileText, ShieldCheck, Subtitles } from "luci
 import { api } from "../../shared/api/client";
 import type { Session, User } from "../../shared/types";
 import { useAction } from "../../shared/hooks/useAction";
+import { ThemeToggle } from "../../shared/ui/ThemeProvider";
 import { useAuth } from "./AuthProvider";
 
 type Step = "login" | "register";
@@ -162,6 +163,7 @@ export function LoginPage() {
         <small>Thanh Âm · Từ âm thanh đến tri thức</small>
       </div>
       <div className="auth-form-side">
+        <ThemeToggle className="auth-theme-toggle" />
         {recover ? <PasswordRecovery initialEmail={email} onBack={(address, done) => {
           switchStep("login");
           setEmail(address);
