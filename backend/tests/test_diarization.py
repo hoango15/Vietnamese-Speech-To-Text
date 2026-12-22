@@ -41,6 +41,14 @@ def test_unknown_words_stay_unknown_and_no_word_segment_is_not_duplicated():
     assert [(s['segment_text'], s['speaker_label']) for s in result] == [('Không rõ', None), ('Nội dung', 'SPEAKER_01')]
 
 
+def test_segment_without_word_timings_uses_total_overlap_for_each_speaker():
+    segments = [{'start_ms': 0, 'end_ms': 5000, 'segment_text': 'Phát biểu', 'words': []}]
+    turns = [{'start_ms': 0, 'end_ms': 2000, 'speaker_label': 'SPEAKER_00'},
+             {'start_ms': 2000, 'end_ms': 3500, 'speaker_label': 'SPEAKER_01'},
+             {'start_ms': 3500, 'end_ms': 5000, 'speaker_label': 'SPEAKER_01'}]
+    assert d.assign_segments(segments, turns) == [{**segments[0], 'speaker_label': 'SPEAKER_01'}]
+
+
 def test_zero_duration_word_at_change_is_preserved():
     result = d.assign_segments([{'start_ms': 0, 'end_ms': 4000, 'segment_text': 'Xin bạn nhé', 'words': [
         {'word_text': 'Xin', 'start_ms': 0, 'end_ms': 1000},
@@ -232,6 +240,53 @@ def test_missing_worker_readiness_never_advertises_diarization(tmp_path, monkeyp
     path.parent.mkdir(parents=True)
     path.write_text('{"ready": true}', encoding='utf-8')
     assert d.available() is True
+
+
+def test_hkdn_job_endpoint_records_diarization_options_and_queues(monkeypatch):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+    from uuid import UUID
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api import jobs
+    from app.core import config
+
+    pid, mid, jid, uid = (UUID(int=i) for i in range(1, 5))
+    conn = Mock()
+    saved = {}
+
+    def one(_conn, sql, params):
+        if sql.startswith('INSERT INTO processing_job'):
+            saved.update(job_id=jid, is_diarization_requested=params[-2], expected_speaker_count=params[-1])
+            return saved
+        if sql.startswith('SELECT * FROM processing_job'):
+            return saved
+        return None
+
+    monkeypatch.setattr(jobs, 'connection', lambda: nullcontext(conn))
+    monkeypatch.setattr(jobs, 'project', Mock())
+    monkeypatch.setattr(jobs, 'resource', lambda *args, **kwargs: {
+        'project_id': pid, 'media_kind_code': 'ORIGINAL_AUDIO'})
+    monkeypatch.setattr(jobs, 'one', one)
+    monkeypatch.setattr(jobs, 'job_data', lambda _, row: row)
+    monkeypatch.setattr(jobs, 'audit', Mock())
+    events, enqueue = Mock(), Mock()
+    monkeypatch.setattr(jobs, 'event', events)
+    monkeypatch.setattr(jobs, 'enqueue', enqueue)
+    monkeypatch.setattr(config, 'VNPAY_ENABLED', False)
+    monkeypatch.setattr(d, 'available', lambda: True)
+    app = FastAPI()
+    app.include_router(jobs.router, prefix='/api')
+    app.dependency_overrides[jobs.current_user] = lambda: {'user_id': uid}
+
+    with TestClient(app) as client:
+        response = client.post(f'/api/projects/{pid}/jobs', json={
+            'media_file_id': str(mid), 'is_minutes_requested': False,
+            'is_diarization_requested': True, 'expected_speaker_count': 2})
+    assert response.status_code == 201, response.text
+    assert response.json() == {'job_id': str(jid), 'is_diarization_requested': True, 'expected_speaker_count': 2}
+    events.assert_any_call(conn, jid, 'OPTIONS', {'requested_exports': [], 'diarize': True, 'expected_speakers': 2})
+    enqueue.assert_called_once_with(jid)
 
 
 def test_requested_job_keeps_transcript_and_minutes_when_diarization_fails(api, accounts, monkeypatch):
