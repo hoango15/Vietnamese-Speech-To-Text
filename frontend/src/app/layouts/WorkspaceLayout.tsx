@@ -113,7 +113,7 @@ export function WorkspaceLayout() {
         </button>
         <div className="nav-caption">KHÔNG GIAN LÀM VIỆC</div>
         <nav aria-label="Điều hướng chính">
-          {workspaceNavigation.map((item) => (
+          {workspaceNavigation.filter((item) => !item.roles || item.roles.includes(user.user_role_code)).map((item) => (
             <NavLink end={item.path === "/"} key={item.path} to={item.path} onClick={() => setMobile(false)}>
               <item.icon size={20} /><span>{item.label}</span>
             </NavLink>

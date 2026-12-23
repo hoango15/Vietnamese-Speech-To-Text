@@ -31,7 +31,7 @@ export const workspaceNavigation: WorkspaceDestination[] = [
   { path: "/library/subtitles", label: "Phụ đề", icon: Subtitles },
   { path: "/files", label: "Kho tệp", icon: HardDrive },
   { path: "/glossaries", label: "Từ điển thuật ngữ", icon: BookOpen },
-  { path: "/payments", label: "Thanh toán", icon: CreditCard },
+  { path: "/payments", label: "Thanh toán", icon: CreditCard, roles: ["ADMIN", "COMPANY_OWNER", "MEMBER"] },
 ];
 
 export const managementNavigation: WorkspaceDestination[] = [
