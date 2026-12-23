@@ -156,6 +156,25 @@ def consume_resources(conn, user, pid, media, job_id, confirmed_credits=None):
     return kind
 
 
+def refund_canceled_job(conn, job_id):
+    refund = one(conn, '''INSERT INTO resource_entry(wallet_id,user_id,job_id,entry_kind,amount)
+        SELECT e.wallet_id,e.user_id,e.job_id,'JOB_CANCEL',-e.amount
+        FROM resource_entry e JOIN processing_job j USING (job_id)
+        WHERE j.job_id=%s AND j.job_status_code='CANCELED' AND e.entry_kind IN ('PROCESS','FREE')
+        ON CONFLICT (job_id) WHERE entry_kind='JOB_CANCEL' DO NOTHING
+        RETURNING wallet_id,amount''', (job_id,))
+    if not refund:
+        return
+    if refund['amount'] > 0:
+        conn.execute('UPDATE resource_wallet SET balance=balance+%s WHERE wallet_id=%s',
+                     (refund['amount'], refund['wallet_id']))
+    else:
+        conn.execute("""UPDATE resource_daily_usage d SET used=d.used-1
+            FROM resource_entry e
+            WHERE e.job_id=%s AND e.entry_kind='FREE' AND d.user_id=e.user_id AND d.used>0
+              AND d.usage_date=(e.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date""", (job_id,))
+
+
 def credit_topup(conn, payment):
     conn.execute('''INSERT INTO resource_entry(wallet_id,user_id,payment_id,entry_kind,amount)
         VALUES (%s,%s,%s,'TOPUP',%s)''',
