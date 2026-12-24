@@ -1,3 +1,4 @@
+import { useFilterList } from "../../shared/ui/ListFilters";
 import { useState, type FormEvent } from "react";
 import { Building2, Plus, Search, Users } from "lucide-react";
 import { api } from "../../shared/api/client";
@@ -18,7 +19,7 @@ export function CompaniesPage() {
   const isAdmin = user?.user_role_code === "ADMIN";
   const [q, setQ] = useState(""), [page, setPage] = useState(1), [selected, setSelected] = useState("");
   const [dialog, setDialog] = useState<"create" | "rename" | "transfer" | null>(null), [creatingProject, setCreatingProject] = useState(false);
-  const resource = useResource<List<Company>>(`/companies?q=${encodeURIComponent(q)}&page=${page}`);
+  const resource = useFilterList<List<Company>>(`/companies?q=${encodeURIComponent(q)}&page=${page}`, [["owner_name owner_email","Chủ công ty"],["member_count","Số thành viên",1],["project_count","Số dự án",1],["created_at","Ngày tạo","date"]], () => setPage(1));
   const active = resource.data?.items.find(c => c.company_id === selected) ?? (!isAdmin ? resource.data?.items[0] : undefined);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -41,7 +42,8 @@ export function CompaniesPage() {
       {(isAdmin || (!user?.company_id && !resource.loading && !resource.error && resource.data?.total === 0)) && <button className="button" onClick={() => setDialog("create")}><Plus size={18} />Tạo công ty</button>}
     </PageTitle>
     {isAdmin && <div className="toolbar"><div className="search-field"><Search size={18} /><input aria-label="Tìm công ty" placeholder="Tìm tên công ty…" value={q} maxLength={200} onChange={e => { setQ(e.target.value); setPage(1); setSelected(""); }} /></div></div>}
-    {resource.error ? <ErrorBox error={resource.error} retry={resource.reload} /> : resource.loading ? <Loading /> : resource.data?.items.length ? <>
+    {isAdmin && resource.filters}
+      {resource.error ? <ErrorBox error={resource.error} retry={resource.reload} /> : resource.loading ? <Loading /> : resource.data?.items.length ? <>
       {isAdmin && <div className="card table-wrap"><table><thead><tr><th>Công ty</th><th>Chủ công ty</th><th>Thành viên</th><th>Dự án</th><th>Thao tác</th></tr></thead><tbody>
         {resource.data.items.map(c => <tr key={c.company_id}><td><strong>{c.company_name}</strong><small className="cell-small">{c.company_id}</small></td><td>{c.owner_name}<small className="cell-small">{c.owner_email}</small></td><td>{c.member_count}</td><td>{c.project_count}</td><td><button className="button secondary small" onClick={() => setSelected(c.company_id)} aria-label={`Quản lý ${c.company_name}`}>Quản lý</button></td></tr>)}
       </tbody></table><Pagination page={page} total={resource.data.total} onChange={value => { setPage(value); setSelected(""); }} /></div>}
@@ -76,13 +78,14 @@ export function CompaniesPage() {
 
 function CompanyMembers({ company, onChanged }: { company: Company; onChanged: () => void }) {
   const [q, setQ] = useState(""), [page, setPage] = useState(1), [adding, setAdding] = useState(false);
-  const resource = useResource<List<User>>(`/companies/${company.company_id}/members?q=${encodeURIComponent(q)}&page=${page}`), action = useAction();
+  const resource = useFilterList<List<User>>(`/companies/${company.company_id}/members?q=${encodeURIComponent(q)}&page=${page}`, [["company_projects_enabled","Tham gia dự án công ty",{true:"Cho phép",false:"Đã chặn"}]], () => setPage(1)), action = useAction();
   const path = `/companies/${company.company_id}/members`;
   function reload() { resource.reload(); onChanged(); }
   return <section className="company-members">
     <div className="section-heading"><div><h2><Users size={18} /> Thành viên công ty</h2><p>Chặn tham gia chỉ áp dụng cho dự án công ty; tài khoản và dự án cá nhân tiếp tục hoạt động.</p></div><button className="button secondary small" onClick={() => setAdding(true)}><Plus size={16} />Thêm thành viên</button></div>
     <div className="toolbar"><div className="search-field"><Search size={18} /><input aria-label="Tìm thành viên công ty" placeholder="Tìm tên hoặc email…" value={q} maxLength={200} onChange={e => { setQ(e.target.value); setPage(1); }} /></div></div>
-    {resource.error ? <ErrorBox error={resource.error} retry={resource.reload} /> : resource.loading ? <Loading /> : resource.data?.items.length ? <div className="card table-wrap"><table><thead><tr><th>Thành viên</th><th>Tham gia dự án công ty</th><th>Thao tác</th></tr></thead><tbody>
+    {resource.filters}
+      {resource.error ? <ErrorBox error={resource.error} retry={resource.reload} /> : resource.loading ? <Loading /> : resource.data?.items.length ? <div className="card table-wrap"><table><thead><tr><th>Thành viên</th><th>Tham gia dự án công ty</th><th>Thao tác</th></tr></thead><tbody>
       {resource.data.items.map(member => <tr key={member.user_id}><td><strong>{member.full_name}</strong><small className="cell-small">{member.email}</small></td><td><span className={`status status-${member.company_projects_enabled === false ? "failed" : "ready"}`}><i />{member.company_projects_enabled === false ? "Đã chặn tham gia" : "Được tham gia"}</span></td><td><div className="row-actions">
         <button className="button secondary small" disabled={action.busy} onClick={() => action.run(async () => { await api.request(`${path}/${member.user_id}`, { method: "PATCH", body: { company_projects_enabled: member.company_projects_enabled === false } }); reload(); })}>{member.company_projects_enabled === false ? "Bỏ chặn" : "Chặn tham gia"}</button>
         <button className="button secondary small danger-text" disabled={action.busy} onClick={() => { if (confirm(`Gỡ ${member.full_name} khỏi công ty? Quyền tham gia các dự án công ty sẽ bị thu hồi.`)) action.run(async () => { await api.request(`${path}/${member.user_id}`, { method: "DELETE" }); reload(); }); }}>Gỡ khỏi công ty</button>

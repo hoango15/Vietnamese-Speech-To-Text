@@ -1,6 +1,8 @@
+import { PasswordInput } from "../../shared/ui/PasswordInput";
+import { useFilterList } from "../../shared/ui/ListFilters";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { CheckCircle2, FolderClosed, HardDrive, Plus, Search, Users } from "lucide-react";
+import { CheckCircle2, KeyRound, FolderClosed, HardDrive, Plus, Search, Users } from "lucide-react";
 import { api } from "../../shared/api/client";
 import type { Audit, Company, List, User } from "../../shared/types";
 import {
@@ -31,19 +33,18 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
     [roleFilter, setRoleFilter] = useState(""),
     [activeFilter, setActiveFilter] = useState(""),
     [companyFilter, setCompanyFilter] = useState(""),
+    [resetTarget, setResetTarget] = useState<User | null>(null),
     [create, setCreate] = useState(false),
     action = useAction();
   const stats = useResource<Record<string, number>>(embedded ? null : isAdmin ? "/system/stats" : "/management/stats"),
     organization = useResource<{ organization_name: string }>("/organizations/current"),
-    users = useResource<List<User>>(
-      tab === "users" ? `/users?q=${encodeURIComponent(q)}&page=${page}${roleFilter ? `&role=${roleFilter}` : ""}${activeFilter ? `&active=${activeFilter}` : ""}${companyFilter ? `&company_id=${companyFilter}` : ""}` : null,
-    ),
+    users = useFilterList<List<User>>(
+      tab === "users" ? `/users?q=${encodeURIComponent(q)}&page=${page}${roleFilter ? `&role=${roleFilter}` : ""}${activeFilter ? `&active=${activeFilter}` : ""}${companyFilter ? `&company_id=${companyFilter}` : ""}` : null, [["company_projects_enabled","Tham gia dự án công ty",{true:"Cho phép",false:"Đã chặn"}],["created_at","Ngày tạo","date"]], () => setPage(1)),
     companies = useResource<List<Company>>(isAdmin ? "/companies?page_size=100" : null),
-    audit = useResource<List<Audit>>(
+    audit = useFilterList<List<Audit>>(
       isAdmin && tab === "audit"
         ? `/audit-logs?page=${page}&q=${encodeURIComponent(q)}`
-        : null,
-    );
+        : null, [["full_name","Người thực hiện"],["action_name","Thao tác"],["entity_name","Tài nguyên"],["occurred_at","Ngày hoạt động","date"]], () => setPage(1));
   return (
     <>
       {embedded ? (
@@ -150,6 +151,8 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
           <option value="">Tất cả trạng thái</option><option value="true">Hoạt động</option><option value="false">Đã khóa</option>
         </select></label>
       </div>}
+      {tab === "users" && users.filters}
+      {tab === "audit" && audit.filters}
       {tab === "users" ? (
         users.error ? (
           <ErrorBox error={users.error} retry={users.reload} />
@@ -219,6 +222,13 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
                     <td className="muted">{user.company_name ?? user.company_id ?? "Chưa thuộc công ty"}</td>
                     <td>{date(user.created_at)}</td>
                     <td>
+                      <div className="account-actions">
+                      {isAdmin && user.is_active && ["MEMBER", "VIEWER", "COMPANY_OWNER"].includes(user.user_role_code) && (
+                        <button type="button" className="button secondary small" disabled={action.busy}
+                          aria-label={"Cấp lại mật khẩu cho " + user.email} onClick={() => setResetTarget(user)}>
+                          <KeyRound size={15} />Cấp lại mật khẩu
+                        </button>
+                      )}
                       <button
                         className={
                           "button small " +
@@ -246,6 +256,7 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
                       >
                         {user.is_active ? "Khóa" : "Mở khóa"}
                       </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -313,6 +324,7 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
       )}
       </>}
       </div>
+      {isAdmin && resetTarget && <AdminPasswordReset target={resetTarget} close={() => setResetTarget(null)} />}
       {create && (
         <Modal title="Tạo tài khoản" onClose={() => setCreate(false)}>
           <form
@@ -346,8 +358,8 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
             </label>
             <label>
               Mật khẩu ban đầu
-              <input
-                type="password"
+              <PasswordInput
+                fieldLabel="mật khẩu ban đầu"
                 name="password"
                 autoComplete="new-password"
                 minLength={10}
@@ -385,4 +397,47 @@ export function AdminPage({ embedded = false }: { embedded?: boolean }) {
   );
 }
 
-// M�n h�nh qu?n tr? ngu?i d�ng v� c?u h�nh h? th?ng
+
+function AdminPasswordReset({ target, close }: { target: User; close: () => void }) {
+  const action = useAction();
+  const [error, setError] = useState("");
+  return <Modal title="Cấp lại mật khẩu" onClose={() => { if (!action.busy) close(); }}>
+    <form className="stack" onSubmit={event => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      const next = form.get("new_password");
+      if (next !== form.get("confirm")) {
+        setError("Mật khẩu xác nhận chưa khớp.");
+        return;
+      }
+      setError("");
+      void action.run(async () => {
+        await api.request("/users/" + target.user_id + "/password", {
+          method: "PATCH", body: { current_password: form.get("current_password"), new_password: next },
+        });
+        close();
+      }, "Đã cấp lại mật khẩu cho " + target.email + ".");
+    }}>
+      <div className="notice-inline"><strong>{target.full_name}</strong> · {target.email}</div>
+      <p className="muted">Các phiên đăng nhập và mã OTP cũ sẽ hết hiệu lực. Người nhận được thông báo bảo mật. Hãy chuyển mật khẩu mới cho họ qua kênh riêng.</p>
+      <label>Mật khẩu của bạn (admin)
+        <PasswordInput name="current_password" fieldLabel="mật khẩu admin" autoComplete="current-password"
+          required maxLength={128} disabled={action.busy} />
+      </label>
+      <label>Mật khẩu mới cho người nhận
+        <PasswordInput name="new_password" fieldLabel="mật khẩu mới" autoComplete="new-password"
+          required minLength={10} maxLength={128} pattern="(?=.*[A-Za-z])(?=.*[0-9]).{10,128}"
+          title="10–128 ký tự, có chữ và số" placeholder="10–128 ký tự, có chữ và số" disabled={action.busy} />
+      </label>
+      <label>Xác nhận mật khẩu mới
+        <PasswordInput name="confirm" fieldLabel="mật khẩu xác nhận" autoComplete="new-password"
+          required minLength={10} maxLength={128} disabled={action.busy} />
+      </label>
+      {error && <div className="error-box" role="alert">{error}</div>}
+      <div className="row-actions">
+        <button type="button" className="button secondary" disabled={action.busy} onClick={close}>Hủy</button>
+        <button type="submit" className="button" disabled={action.busy}>{action.busy ? "Đang lưu…" : "Xác nhận cấp lại"}</button>
+      </div>
+    </form>
+  </Modal>;
+}
