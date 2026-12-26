@@ -17,3 +17,17 @@ it("treats regular expression punctuation in a query as literal text", () => {
 it("leaves text unchanged for an empty search", () => {
   expect(highlightText("Nội dung", "  ")).toEqual([{ text: "Nội dung", match: false }]);
 });
+
+it("matches unaccented Vietnamese queries without changing the displayed accents", () => {
+  expect(highlightText("Đề án (A), rồi ĐỀ ÁN (a).", "  de an (a)  ")).toEqual([
+    { text: "Đề án (A)", match: true }, { text: ", rồi ", match: false },
+    { text: "ĐỀ ÁN (a)", match: true }, { text: ".", match: false },
+  ]);
+});
+
+it("preserves decomposed accents and emoji offsets when marking matches", () => {
+  expect(highlightText("🙂 Đa\u0300 Na\u0306\u0303ng!", "da nang")).toEqual([
+    { text: "🙂 ", match: false }, { text: "Đa\u0300 Na\u0306\u0303ng", match: true },
+    { text: "!", match: false },
+  ]);
+});

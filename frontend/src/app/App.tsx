@@ -19,6 +19,7 @@ import { Loading } from "../shared/ui/components";
 import { NoticeProvider } from "../shared/ui/NoticeProvider";
 import { ThemeProvider } from "../shared/ui/ThemeProvider";
 import { WorkspaceLayout } from "./layouts/WorkspaceLayout";
+import { RouteError } from "./RouteError";
 import { workspaceSections, type WorkspaceDestination } from "./layouts/navigation";
 const PaymentPage = lazy(() => import("../features/payments/PaymentPage").then(module => ({ default: module.PaymentPage })));
 const PaymentResultPage = lazy(() => import("../features/payments/PaymentResultPage").then(module => ({ default: module.PaymentResultPage })));
@@ -53,7 +54,7 @@ function NotFoundPage() {
 
 export default function App() {
   const [router] = useState(() =>
-    createBrowserRouter([
+    createBrowserRouter([{ errorElement: <RouteError />, children: [
       { path: "/login", element: <LoginPage /> },
       { path: "/logout", element: <LogoutPage /> },
       { path: "/demo-qr/:token", element: <DemoPaymentPage /> },
@@ -85,7 +86,7 @@ export default function App() {
           { path: "*", element: <NotFoundPage /> },
         ],
       },
-    ]),
+    ] }]),
   );
 
   return (
