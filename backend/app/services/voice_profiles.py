@@ -95,7 +95,7 @@ def validate_sample(conn, actor, project_id, media_file_id, start_ms, end_ms):
     from fastapi import HTTPException
 
     authorize_project(conn, actor, project_id)
-    media = one(conn, 'SELECT * FROM media_file WHERE media_file_id=%s AND project_id=%s',
+    media = one(conn, 'SELECT * FROM media_file WHERE trashed_at IS NULL AND media_file_id=%s AND project_id=%s',
                 (media_file_id, project_id))
     if not media:
         raise HTTPException(404, 'Không tìm thấy tệp mẫu trong dự án.')
