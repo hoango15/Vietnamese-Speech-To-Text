@@ -21,11 +21,15 @@ def ready():
     return bool(os.getenv('DEEPGRAM_API_KEY', '').strip())
 
 
+def available():
+    return ready() or any(os.getenv(name, '').strip() for name in ('ASSEMBLYAI_API_KEY', 'GLADIA_API_KEY'))
+
+
 def transcribe(path, language):
     from .processors import _input_path, _run, _tool
 
     path = _input_path(path)
-    if path.suffix.lower() in {'.wav', '.flac', '.mp3', '.m4a', '.ogg', '.webm', '.weba', '.mp4'}:
+    if path.suffix.lower() in {'.wav', '.flac', '.mp3', '.m4a', '.ogg', '.webm', '.weba'}:
         return _with_fallback(path, language)
     with TemporaryDirectory(prefix='thanh-am-deepgram-') as directory:
         flac = Path(directory) / 'source.flac'
@@ -36,10 +40,11 @@ def transcribe(path, language):
 
 
 def _with_fallback(path, language):
-    try:
-        return _request(path, language)
-    except ProviderQuota:
-        pass
+    if ready():
+        try:
+            return _request(path, language)
+        except ProviderQuota:
+            pass
     for provider, variable in (('AssemblyAI', 'ASSEMBLYAI_API_KEY'), ('Gladia', 'GLADIA_API_KEY')):
         key = os.getenv(variable, '').strip()
         if not key:
@@ -95,22 +100,29 @@ def _batch(provider, key, path, language):
 
 
 def _batch_result(result, assembly, language, provider):
+    detected = result.get('language_code')
+    languages = []
     if assembly:
         words = [{'word_text': w['text'], 'start_ms': w['start'], 'end_ms': w['end']}
                  for w in (result.get('words') or [])]
         duration = round((result.get('audio_duration') or 0) * 1000)
-        groups = [(' '.join(w['word_text'] for w in words[i:i+12]), words[i:i+12])
-                  for i in range(0, len(words), 12)]
+        segments = []
+        for i in range(0, len(words), 12):
+            group = words[i:i+12]
+            segments.append({'segment_text': ' '.join(w['word_text'] for w in group), 'words': group,
+                             'start_ms': group[0]['start_ms'], 'end_ms': group[-1]['end_ms']})
     else:
         transcription = result['result']['transcription']
-        groups = [(u['text'], [{'word_text': w['word'], 'start_ms': round(w['start'] * 1000),
-                               'end_ms': round(w['end'] * 1000)} for w in (u.get('words') or [])])
-                  for u in transcription['utterances']]
+        languages = transcription.get('languages') or []
+        detected = detected or next(iter(languages), None)
+        segments = [{'segment_text': u['text'], 'start_ms': round(u['start'] * 1000),
+                     'end_ms': round(u['end'] * 1000),
+                     'words': [{'word_text': w['word'], 'start_ms': round(w['start'] * 1000),
+                                'end_ms': round(w['end'] * 1000)} for w in (u.get('words') or [])]}
+                    for u in transcription['utterances']]
         duration = round((result['result'].get('metadata', {}).get('audio_duration') or 0) * 1000)
-    segments = [{'segment_text': text, 'words': words, 'start_ms': words[0]['start_ms'],
-                 'end_ms': words[-1]['end_ms']} for text, words in groups if words]
     return {'segments': segments, 'duration_ms': max(duration, max((s['end_ms'] for s in segments), default=0)),
-            'language_code': result.get('language_code') or language, 'provider_used': provider}
+            'language_code': detected or language, '_detected_languages': languages, 'provider_used': provider}
 
 
 def _request(path, language):
@@ -136,23 +148,30 @@ def _request(path, language):
             raise RuntimeError(f'Deepgram không xử lý được yêu cầu (HTTP {response.status_code}). Có thể chạy lại tác vụ.')
         payload = response.json()
         results = payload['results']
-        alternative = results['channels'][0]['alternatives'][0]
+        channel = results['channels'][0]
+        alternative = channel['alternatives'][0]
+        languages = alternative.get('languages') or []
         groups = results.get('utterances') or ([alternative] if alternative.get('words') else [])
         segments = []
         for group in groups:
             words = [{'word_text': word.get('punctuated_word') or word['word'],
                       'start_ms': round(word['start'] * 1000), 'end_ms': round(word['end'] * 1000),
                       'confidence_score': word['confidence']} for word in group.get('words', [])]
-            if words:
+            if group is not alternative:
+                segments.append({'segment_text': group['transcript'], 'words': words,
+                                 'start_ms': round(group['start'] * 1000), 'end_ms': round(group['end'] * 1000)})
+            elif words:
                 segments.append({'segment_text': group['transcript'], 'words': words,
                                  'start_ms': words[0]['start_ms'], 'end_ms': words[-1]['end_ms']})
         if not any(segment['segment_text'].strip() for segment in segments):
             raise RuntimeError('Deepgram không trả về đoạn lời thoại nào. Hãy kiểm tra âm thanh và ngôn ngữ của tệp.')
         return {'segments': segments, 'duration_ms': round(payload['metadata']['duration'] * 1000),
-                'language_code': alternative.get('detected_language') or language}
+                'language_code': next(iter(languages), None) or channel.get('detected_language')
+                                 or alternative.get('detected_language') or language,
+                '_detected_languages': languages}
     except httpx.TimeoutException:
         raise RuntimeError('Deepgram phản hồi quá thời gian chờ. Có thể chạy lại tác vụ.') from None
     except httpx.TransportError as error:
         raise RuntimeError(f'Kết nối tới Deepgram bị gián đoạn ({type(error).__name__}). Có thể chạy lại tác vụ.') from None
-    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
         raise RuntimeError('Không nhận được kết quả hợp lệ từ Deepgram. Có thể chạy lại tác vụ.') from None
