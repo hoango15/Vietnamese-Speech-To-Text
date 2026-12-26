@@ -1,0 +1,5 @@
+-r requirements.txt
+openai-whisper==20250625
+Resemblyzer==0.1.4
+librosa==0.11.0
+scikit-learn==1.8.0
