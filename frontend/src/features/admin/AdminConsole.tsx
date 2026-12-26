@@ -11,6 +11,7 @@ import { GeneralSettings } from "../settings/components/GeneralSettings";
 import { AdminPage } from "./AdminPage";
 import { AdminAudit, AdminJobs, AdminUploads } from "./AdminOperations";
 import { CompaniesPage } from "../companies/CompaniesPage";
+import { SeasonSettings } from "../../app/layouts/Season";
 import "./console.css";
 import "../settings/settings.css";
 
@@ -96,6 +97,7 @@ function AdminSystem() {
   const resource = useResource<SystemData>("/admin/system");
   const names: Record<string, string> = { api: "API", database: "Cơ sở dữ liệu", redis: "Hàng đợi Redis", worker: "Worker xử lý", storage: "Kho tệp" };
   return <><PageTitle title="Hệ thống" subtitle="Kiểm tra kết nối và khả năng xử lý trên máy chủ hiện tại."><button className="button secondary" onClick={resource.reload} disabled={resource.loading}><RefreshCw size={16} />Kiểm tra lại</button></PageTitle>
+    <SeasonSettings />
     {resource.error ? <ErrorBox error={resource.error} retry={resource.reload} /> : resource.loading ? <Loading /> : resource.data && <>
       <div className="console-service-grid">{Object.entries(resource.data.services).map(([key, service]) => <section key={key} className="card console-panel"><div className="section-heading"><h2>{names[key] ?? key}</h2><span className={`console-health ${service.status}`}>{service.status === "ok" ? "Hoạt động" : service.status === "error" ? "Có sự cố" : "Chưa xác định"}</span></div>{service.detail && <p>{service.detail}</p>}{service.responding_workers !== undefined && <p>{service.responding_workers} worker phản hồi</p>}{service.free_bytes !== undefined && <p>Còn trống {bytes(service.free_bytes)} / {bytes(service.total_bytes ?? 0)} trên ổ lưu trữ.</p>}</section>)}</div>
       <section className="card console-panel console-capabilities"><h2>Khả năng xử lý</h2><p className="muted">Trạng thái cấu hình tại máy chủ; kết nối Colab được xác định khi chạy tác vụ.</p><dl>

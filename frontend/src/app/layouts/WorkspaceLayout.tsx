@@ -1,15 +1,28 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, matchPath, useLocation, useNavigate } from "react-router-dom";
-import { AudioLines, Bell, ChevronRight, LogOut, Menu, Search, X } from "lucide-react";
+import { Activity, AudioLines, Bell, BookOpen, Building2, ChevronRight, FolderClosed, HardDrive, LogOut, Menu, ScrollText, Search, Settings, Users, X } from "lucide-react";
 import { useAuth } from "../../features/auth/AuthProvider";
 import { Avatar, Loading } from "../../shared/ui/components";
 import { ThemeToggle } from "../../shared/ui/ThemeProvider";
 import { Assistant } from "../../features/assistant/Assistant";
 import { managementNavigation, workspaceNavigation, workspaceSections } from "./navigation";
+import { SeasonBanner, SeasonContext, SeasonGarland, useSeason } from "./Season";
 import "./workspace.css";
+
+const adminNavigation: typeof managementNavigation = [
+  { path: "/admin/users", label: "Người dùng & phân quyền", icon: Users, roles: ["ADMIN"] },
+  { path: "/admin/projects", label: "Dự án", icon: FolderClosed, roles: ["ADMIN"] },
+  { path: "/admin/companies", label: "Công ty", icon: Building2, roles: ["ADMIN"] },
+  { path: "/admin/files", label: "Kho tệp", icon: HardDrive, roles: ["ADMIN"] },
+  { path: "/admin/jobs", label: "Tác vụ AI", icon: Activity, roles: ["ADMIN"] },
+  { path: "/admin/glossaries", label: "Từ điển thuật ngữ", icon: BookOpen, roles: ["ADMIN"] },
+  { path: "/admin/audit-logs", label: "Nhật ký hoạt động", icon: ScrollText, roles: ["ADMIN"] },
+  { path: "/admin/system", label: "Hệ thống", icon: Settings, roles: ["ADMIN"] },
+];
 
 export function WorkspaceLayout() {
   const { user } = useAuth();
+  const season = useSeason(Boolean(user));
   const [mobile, setMobile] = useState(false);
   const [compact, setCompact] = useState(() => window.matchMedia("(max-width: 760px)").matches);
   const [q, setQ] = useState("");
@@ -91,9 +104,11 @@ export function WorkspaceLayout() {
   }
 
   const current = workspaceSections.find((section) => section.path === location.pathname);
+  const adminMode = user.user_role_code === "ADMIN" && /^\/admin(?:\/|$)/.test(location.pathname);
 
   return (
-    <div className="app">
+    <SeasonContext.Provider value={season}>
+    <div className="app" data-season={season.season}>
       <a className="skip-link" href="#main-content">Đến nội dung chính</a>
       <aside
         id="workspace-navigation"
@@ -108,6 +123,7 @@ export function WorkspaceLayout() {
           <span className="brand-icon"><AudioLines size={25} /></span>
           <span>Thanh Âm<small>KHÔNG GIAN LÀM VIỆC</small></span>
         </Link>
+        <SeasonGarland season={season.season} />
         <button type="button" className="mobile-close icon-button" aria-label="Đóng menu" onClick={() => setMobile(false)}>
           <X />
         </button>
@@ -121,7 +137,7 @@ export function WorkspaceLayout() {
         </nav>
         <div className="nav-caption settings-caption">QUẢN LÝ</div>
         <nav aria-label="Cài đặt">
-          {managementNavigation.filter((item) => !item.roles || item.roles.includes(user.user_role_code)).map((item) => (
+          {[...managementNavigation, ...(adminMode ? adminNavigation : [])].filter((item) => !item.roles || item.roles.includes(user.user_role_code)).map((item) => (
             <NavLink key={item.path} to={item.path} onClick={() => setMobile(false)}>
               <item.icon size={20} /><span>{item.label}</span>
             </NavLink>
@@ -192,6 +208,7 @@ export function WorkspaceLayout() {
             <Link to="/profile" aria-label="Hồ sơ của tôi"><Avatar name={user.full_name} /></Link>
           </div>
         </header>
+        <SeasonBanner season={season.season} />
         <main id="main-content" className="content" tabIndex={-1}>
           <Suspense fallback={<Loading />}><Outlet /></Suspense>
         </main>
@@ -202,5 +219,6 @@ export function WorkspaceLayout() {
       </div>
       <Assistant key={user.user_id} projectId={matchPath("/projects/:id", location.pathname)?.params.id} />
     </div>
+    </SeasonContext.Provider>
   );
 }

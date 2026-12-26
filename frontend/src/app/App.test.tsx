@@ -91,7 +91,8 @@ async function renderApp() {
 }
 
 function pageRequestUrls() {
-  return fetchMock.mock.calls.map(([url]) => url).filter(url => url !== "/api/assistant/capabilities");
+  // Background shell resources are covered by the assistant and seasonal suites.
+  return fetchMock.mock.calls.map(([url]) => url).filter(url => !["/api/assistant/capabilities", "/api/organizations/current"].includes(url));
 }
 
 function mockDashboardResponse(response: Response | Promise<Response>) {
