@@ -8,12 +8,50 @@ afterEach(() => {
   sessions.forEach(session => session.dispose()); sessions.length = 0;
   vi.useRealTimers(); vi.unstubAllGlobals();
 });
-function session(maxBytes = 100000) {
+function session(maxBytes = 100000, meeting = false, microphone = false) {
   let state: RecordingState;
-  const current = new RecordingSession("vi-VN", maxBytes, next => { state = next; });
+  const current = new RecordingSession("vi-VN", maxBytes, next => { state = next; },
+    meeting ? { kind: "meeting", microphone } : undefined);
   sessions.push(current);
   return { current, state: () => state! };
 }
+it("records the shared tab, passes its audio track to live recognition and stops screen sharing", async () => {
+  const browser = browserRecording(), { current, state } = session(100000, true);
+  const audio = { stop: vi.fn(), onended: null };
+  const video = { stop: vi.fn(), onended: null, getSettings: () => ({ displaySurface: "browser" }) };
+  const display = vi.fn().mockResolvedValue({
+    getTracks: () => [audio, video], getAudioTracks: () => [audio], getVideoTracks: () => [video],
+  });
+  vi.stubGlobal("navigator", { userAgent: "Chrome/135.0.0.0", mediaDevices: { getDisplayMedia: display, getUserMedia: browser.microphone } });
+  vi.stubGlobal("MediaStream", class {
+    constructor(private tracks: unknown[]) {}
+    getTracks() { return this.tracks; }
+    getAudioTracks() { return this.tracks; }
+  });
+  await current.start();
+  expect(display).toHaveBeenCalledWith({ video: { displaySurface: "browser" }, audio: true });
+  expect(browser.microphone).not.toHaveBeenCalled();
+  expect(browser.Speech.instances[0].start).toHaveBeenCalledWith(audio);
+  browser.Speech.instances[0].result([["bắt đầu cuộc họp", true]]);
+  expect(state().text).toBe("bắt đầu cuộc họp");
+  current.stop();
+  expect(state().file?.name).toMatch(/^cuoc-hop-.*\.weba$/);
+  expect(audio.stop).toHaveBeenCalledOnce();
+  expect(video.stop).toHaveBeenCalledOnce();
+});
+
+it("rejects a shared tab with no audio and releases its video track", async () => {
+  const browser = browserRecording(), { current, state } = session(100000, true);
+  const video = { stop: vi.fn(), onended: null, getSettings: () => ({ displaySurface: "browser" }) };
+  vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: vi.fn().mockResolvedValue({
+    getTracks: () => [video], getAudioTracks: () => [], getVideoTracks: () => [video],
+  }) } });
+  await current.start();
+  expect(state().phase).toBe("stopped");
+  expect(state().error).toContain("Chia sẻ âm thanh");
+  expect(video.stop).toHaveBeenCalledOnce();
+  expect(browser.Recorder.instances).toHaveLength(0);
+});
 it("replaces interim results, deduplicates finals and retains them across speech sessions", async () => {
   vi.useFakeTimers();
   const browser = browserRecording(), { current, state } = session();
@@ -56,6 +94,27 @@ it("keeps audio and confirmed text when recognition loses network", async () => 
   current.stop();
   expect(state().text).toBe("nội dung");
   expect(state().file!.size).toBeGreaterThan(0);
+});
+it("limits network retries and resumes captions without opening another recorder", async () => {
+  vi.useFakeTimers();
+  const browser = browserRecording(), { current, state } = session();
+  await current.start();
+  browser.Speech.instances[0].result([["đã xác nhận", true], ["chữ tạm", false]]);
+  for (const delay of [1000, 2000, 4000]) {
+    browser.Speech.instances.at(-1)!.onerror?.({ error: "network" });
+    await vi.advanceTimersByTimeAsync(delay);
+  }
+  browser.Speech.instances.at(-1)!.onerror?.({ error: "network" });
+  await vi.advanceTimersByTimeAsync(8000);
+  expect(browser.Speech.instances).toHaveLength(4);
+  expect(state().speechCanRetry).toBe(true);
+  current.retrySpeech();
+  browser.Speech.instances.at(-1)!.result([["đã kết nối", true]]);
+  expect(state().text).toBe("đã xác nhận đã kết nối");
+  expect(state().speechError).toBe("");
+  expect(browser.Recorder.instances).toHaveLength(1);
+  current.stop();
+  expect(state().file?.size).toBeGreaterThan(0);
 });
 it("bounds silent speech restarts and stops at the recording time limit", async () => {
   vi.useFakeTimers();

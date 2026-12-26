@@ -322,7 +322,12 @@ export function UploadPanel({
   return (
     <div className="card upload-card">
       {project.can_edit && project.project_type !== "VIDEO" && project.project_type !== "IMAGE" && <RecordingPanel
-        onSelect={recorded => choose([recorded])}
+        onSelect={(recorded, meeting) => {
+          if (!choose([recorded])) return false;
+          setAutomatic(!!meeting);
+          if (meeting) setMinutes(true);
+          return true;
+        }}
         onDiscard={recorded => {
           if (file === recorded && !saved) {
             setFile(null);
