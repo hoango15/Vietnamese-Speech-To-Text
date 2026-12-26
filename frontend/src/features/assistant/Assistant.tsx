@@ -7,6 +7,8 @@ import { ErrorBox, Loading } from "../../shared/ui/components";
 import { assistantError, CitationList, isAssistantAccessError, MessageCard } from "./MessageCard";
 import type { Capabilities, Conversation, ConversationDetail, Scope } from "./types";
 import { GuidePanel } from "./GuidePanel";
+import { GuideChat } from "../help/GuideChat";
+import { useAuth } from "../auth/AuthProvider";
 import "./assistant.css";
 
 const paths = "/assistant/conversations";
@@ -70,6 +72,9 @@ function useConversationHistory(path: string) {
 
 function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?: string; guideProjectId?: string; onClose: () => void }) {
   const [guidesOpen, setGuidesOpen] = useState(true);
+  const [helpQuestion, setHelpQuestion] = useState<string | null>(null);
+  const helpId = useId();
+  const { user } = useAuth();
   const guidesId = useId();
   const scope: Scope = projectId ? "PROJECT" : "SUPPORT";
   const scopeQuery = new URLSearchParams({ scope, ...(projectId ? { project_id: projectId } : {}) });
@@ -260,8 +265,12 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
     <div className="assistant-guide-toolbar">
       <button type="button" className="assistant-suggestion" aria-expanded={guidesOpen} aria-controls={guidesId}
         onClick={() => setGuidesOpen(value => !value)}>Hướng dẫn</button>
+      <button type="button" className="assistant-suggestion" aria-expanded={helpQuestion !== null} aria-controls={helpId}
+        onClick={() => setHelpQuestion(value => value === null ? "" : null)}>Hướng dẫn thao tác</button>
       <span className="muted">Hỏi đáp và hướng dẫn miễn phí</span>
     </div>
+    {helpQuestion !== null && <div id={helpId}><GuideChat question={helpQuestion} admin={user?.user_role_code === "ADMIN"}
+      ask={setHelpQuestion} onClose={onClose} /></div>}
     <div className="assistant-history">
       <label>
         <MessageCircle size={16} aria-hidden="true" />
