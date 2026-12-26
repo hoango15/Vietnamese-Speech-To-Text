@@ -49,10 +49,15 @@ def _model_path() -> Path:
 
 
 def transcribe(path: Path, language: str = "vi", prompt: str = "", *,
-               on_progress: Callable[[int, int], None] | None = None) -> dict:
+               on_progress: Callable[[int, int], None] | None = None,
+               check_canceled: Callable[[], None] | None = None) -> dict:
     from . import colab
     if colab.provider('ASR_PROVIDER') == 'colab':
         return colab.transcribe(path, language, prompt, on_progress=on_progress)
+    if check_canceled is not None:
+        from . import whisper_process
+        return whisper_process.transcribe(path, language, prompt, on_progress=on_progress,
+                                          check_canceled=check_canceled)
     return transcribe_local(path, language, prompt, on_progress=on_progress)
 
 

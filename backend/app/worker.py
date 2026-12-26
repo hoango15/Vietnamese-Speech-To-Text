@@ -98,6 +98,12 @@ def report_asr_progress(jid, processed_ms, total_ms):
         raise JobCanceled('Tác vụ đã dừng.')
 
 
+def check_asr_canceled(jid):
+    with connection() as conn:
+        if not active(conn, jid):
+            raise JobCanceled('Tác vụ đã dừng.')
+
+
 def recognition(jid,job,media,p):
     cache=config.storage_path(f'jobs/{jid}/recognition.json')
     if cache.exists():
@@ -118,7 +124,8 @@ def recognition(jid,job,media,p):
         elif job.get('asr_model_name')=='colab-whisper':
             result=colab.transcribe(path,language,prompt,on_progress=progress,explicit=True)
         else:
-            result=processors.transcribe(path,language,prompt,on_progress=progress)
+            result=processors.transcribe(path,language,prompt,on_progress=progress,
+                                         check_canceled=lambda:check_asr_canceled(jid))
     cache.parent.mkdir(parents=True,exist_ok=True)
     temp=cache.with_suffix('.tmp');temp.write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8');temp.replace(cache)
     with connection() as conn:
