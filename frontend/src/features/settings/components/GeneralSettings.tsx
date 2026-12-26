@@ -17,9 +17,12 @@ export function GeneralSettings() {
       {org.error ? <ErrorBox error={org.error} retry={org.reload} /> : org.loading ? <Loading /> : org.data &&
         <form className="stack" key={org.data.organization_name} onSubmit={event => {
           event.preventDefault();
+          if (!canEdit) return;
           const form = new FormData(event.currentTarget);
+          const name = String(form.get("name") ?? "").trim();
+          if (!name) return;
           action.run(async () => org.setData(await api.request("/organizations/current", {
-            method: "PATCH", body: { organization_name: form.get("name") },
+            method: "PATCH", body: { organization_name: name },
           })), "Đã cập nhật tổ chức.");
         }}>
           <label>Tên workspace<input name="name" defaultValue={org.data.organization_name} readOnly={!canEdit} required maxLength={200} /></label>
