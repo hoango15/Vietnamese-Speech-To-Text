@@ -1,0 +1,13 @@
+.wallet-overview { padding: clamp(20px, 3vw, 28px); border-radius: 20px; background: radial-gradient(ellipse at 95% 0%, #205960, transparent 58%), #102d36; color: #f4fffd; margin-bottom: 24px; }
+.wallet-overview-heading, .wallet-quota > div { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.wallet-overview-heading h2, .wallet-overview-heading a, .wallet-balances span { display: flex; align-items: center; gap: 7px; }
+.wallet-overview-heading h2 { margin: 0; font-size: 1.05rem; color: inherit; }
+.wallet-overview-heading a { color: #b4fae8; font-weight: 650; }
+.wallet-balances { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px; margin: 17px 0 0; }
+.wallet-balances > div { display: grid; gap: 4px; padding: 14px 16px; border-radius: 13px; background: #ffffff10; border: 1px solid #ffffff26; min-width: 0; }
+.wallet-balances span, .wallet-note, .wallet-quota small { color: #cae7e7; overflow-wrap: anywhere; }
+.wallet-balances strong { font-size: clamp(1.5rem, 3vw, 2rem); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.wallet-balances small { color: #9ff4dc; font-size: .8rem; }
+.wallet-quota { margin-top: 15px; }
+.wallet-quota progress { display: block; width: 100%; height: 9px; margin: 8px 0; accent-color: #69e7c6; }
+.wallet-note { margin-bottom: 0; }

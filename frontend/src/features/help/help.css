@@ -1,0 +1,16 @@
+.assistant-log .help-practice { margin-top: 18px; border-color: var(--teal); }
+.help-practice summary { display: flex; justify-content: space-between; color: var(--teal); }
+.help-practice summary::after { content: "+"; font-size: 20px; }
+.help-practice[open] summary::after { content: "−"; }
+.help-practice > div { padding: 0 18px 12px; line-height: 1.55; }
+.help-practice label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 0; }
+.help-practice input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--teal); }
+.help-practice select, .help-practice input[type=number] { width: auto; max-width: 100%; }
+.help-practice [aria-live] { padding: 12px; background: #139b821a; border-radius: 8px; font-weight: 600; }
+.guide-chat ol { padding-left: 21px; }
+.guide-chat li { margin-bottom: 9px; }
+.guide-chat li::marker, .guide-chat a { color: var(--assistant-accent); font-weight: 600; }
+.guide-chat .assistant-suggestion { white-space: normal; text-align: left; }
+.guide-chat .help-practice { background: var(--dark-surface, white); border: 1px solid var(--assistant-line); border-radius: 12px; margin: 0; }
+.guide-chat summary { padding: 12px; cursor: pointer; align-items: center; }
+.guide-chat .assistant-actions { margin-top: 8px; }

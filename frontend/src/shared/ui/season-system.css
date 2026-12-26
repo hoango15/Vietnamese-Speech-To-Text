@@ -1,0 +1,350 @@
+:where(:root, .season-options .season-surface)[data-season="mid_autumn"] {
+  --primary: #63317e;
+  --primary-hover: #43205e;
+  --secondary: #b64519;
+  --secondary-hover: #903313;
+  --accent: #ffd378;
+  --canvas: #faf6ff;
+  --surface: #fff;
+  --ink: #332142;
+  --subtle: #695875;
+  --line: #e6d9ef;
+  --soft: #f2e8fb;
+  --holiday-fill: linear-gradient(110deg, #361a56, #713478);
+  --art-bloom: #ffda85;
+  --art-petal: #fff2bc;
+}
+:root[data-theme="dark"][data-season="mid_autumn"] {
+  --canvas: #181124;
+  --surface: #291b38;
+  --ink: #fff4df;
+  --subtle: #d6c3e8;
+  --line: #564168;
+  --soft: #402951;
+  --link: #efc7ff;
+}
+/* Seasonal tokens. Preview cards can use the same colors without changing the page. */
+:where(:root, .season-options .season-surface)[data-season="christmas"] {
+  --primary: #284A83;
+  --primary-hover: #162A52;
+  --secondary: #BD2145;
+  --secondary-hover: #951637;
+  --accent: #F6CB77;
+  --canvas: #F1F5FC;
+  --surface: #FFFFFF;
+  --ink: #172744;
+  --subtle: #52647F;
+  --line: #D6E0F0;
+  --soft: #E3EDFC;
+  --holiday-fill: linear-gradient(110deg, var(--primary-hover), var(--primary));
+  --art-red: var(--secondary);
+  --art-fir: #518471;
+  --art-snow: #fff9ea;
+}
+:where(:root, .season-options .season-surface)[data-season="tet"] {
+  --primary: #A6192E;
+  --primary-hover: #891426;
+  --secondary: #741326;
+  --secondary-hover: #5c0c1b;
+  --accent: #E6BC65;
+  --canvas: #FFF9ED;
+  --surface: #FFFFFF;
+  --ink: #302320;
+  --subtle: #79685C;
+  --line: #EBDCC5;
+  --soft: #faede4;
+  --holiday-fill: linear-gradient(110deg, var(--secondary), var(--primary));
+  --art-red: #d63632;
+  --art-thread: #ffab63;
+  --art-branch: #562020;
+  --art-petal: #ffaaa4;
+  --art-bloom: #ffda72;
+  --art-heart: #c95d12;
+}
+:is([data-season="christmas"], [data-season="tet"], [data-season="mid_autumn"]) {
+  --holiday-ink: var(--primary);
+  --holiday-pale: var(--soft);
+  --holiday-gold: var(--accent);
+}
+:root {
+  --ui-radius: 14px;
+  --ui-control: 9px;
+  --ui-space: 12px;
+  --ui-time: 160ms;
+  --ui-font: "Segoe UI", system-ui, sans-serif;
+  --ui-shadow: 0 2px 4px #20251c05, 0 8px 24px #312a1b08;
+  --ui-success: #235C49;
+  --ui-warning: #814910;
+  --ui-error: #99233d;
+  --ui-info: #24518b;
+}
+:root[data-theme="dark"] {
+  --ui-shadow: 0 6px 20px #0002;
+  --ui-success: #95e4bb;
+  --ui-warning: #ffcf8f;
+  --ui-error: #ffadbd;
+  --ui-info: #b7d6ff;
+}
+:root[data-theme="dark"][data-season="tet"] {
+  --canvas: #1c1719;
+  --surface: #292124;
+  --ink: #fff4e9;
+  --subtle: #d9c6ba;
+  --line: #574449;
+  --soft: #412d30;
+  --link: #ffb7a9;
+}
+:root[data-theme="dark"][data-season="christmas"] {
+  --canvas: #0C1428;
+  --surface: #172541;
+  --ink: #F0F6FF;
+  --subtle: #B9CAE4;
+  --line: #354B70;
+  --soft: #22395F;
+  --link: #A9D7FF;
+}
+:root:is([data-season="christmas"], [data-season="tet"], [data-season="mid_autumn"]) {
+  --heading: var(--ink);
+  --muted: var(--subtle);
+  --teal: var(--link, var(--primary));
+  --border: var(--line);
+  --focus: var(--teal);
+  --field-line: color-mix(in srgb, var(--ink) 50%, var(--surface));
+  --disabled: color-mix(in srgb, var(--surface) 70%, var(--line));
+  --active: var(--soft);
+  --dark-surface: var(--surface);
+  --dark-inset: var(--canvas);
+  --dark-hover: var(--soft);
+  --dark-accent-surface: var(--soft);
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--ui-font);
+  accent-color: var(--teal);
+}
+
+/* Personal appearance controls are available even before sign-in. */
+.auth-form-side .auth-theme-toggle { display: flex; gap: 6px; z-index: 2; }
+.auth-page .auth-form-side { padding-top: max(68px, 5vh); }
+@media (max-width: 600px) {
+  .app .topbar .topbar-right { gap: 5px; }
+  .app .topbar .topbar-left { gap: 5px; min-width: 0; }
+  .app .topbar .topbar-current { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+}
+@media (max-width: 400px) {
+  .app .topbar .topbar-current { display: none; }
+}
+
+/* Component styles are scoped so the original default palette remains intact. */
+:root:is([data-season="christmas"], [data-season="tet"], [data-season="mid_autumn"]) {
+  & body, & .boot, & .app, & .app-main, & .auth-page {
+    background-color: var(--canvas);
+    color: var(--ink);
+  }
+  & .app, & .admin-app, & .page-depth {
+    --teal: var(--link, var(--primary));
+    --depth-accent: var(--teal);
+    --depth-border: var(--line);
+    --depth-shadow: var(--ui-shadow);
+  }
+  & :is(h1,h2,h3,h4,label,.empty h3,.stat-value,.table-project strong,.sidebar-user strong,.top-search input) { color: var(--ink); }
+  & :is(.muted,.empty p,.loading,.topbar-label,.sidebar-user small,.pagination,.table-project small,.cell-small,.page-heading p,.sidebar nav a) {
+    color: var(--subtle);
+  }
+  & :is(.card,.stat-card,.project-card,.modal,.toast,.console-panel,.payment-package,.payment-audiences button,
+    .assistant-dialog,.sidebar-bottom,.auth-form-side,.topic-card,.transcript-search-result,.settings-card,.assistant-message,
+    .paginated-select,.editor-toolbar,.notification-item,.segment,.file-preview,.demo-session,.company-filter) {
+    background: var(--surface);
+    border-color: var(--line);
+    color: var(--ink);
+  }
+  & .page-depth :is(.card,.stat-card,.project-card), & :is(.card,.stat-card,.project-card,.modal,.toast) {
+    box-shadow: var(--ui-shadow);
+    border-radius: var(--ui-radius);
+  }
+  & :is(.card,.stat-card,.project-card,.button,.icon-button,.sidebar nav a) {
+    transition: color var(--ui-time), border-color var(--ui-time), background-color var(--ui-time), box-shadow var(--ui-time);
+  }
+  & :is(a.stat-card,.project-card,.payment-package):hover {
+    border-color: var(--teal);
+    box-shadow: 0 5px 16px color-mix(in srgb, var(--primary) 10%, transparent);
+  }
+  & .app .sidebar { background: var(--surface); border-color: var(--line); }
+  & .app .topbar { background: var(--surface); border-bottom: 1px solid var(--line); }
+  & .app .sidebar nav a.active, & .app .sidebar nav a.active svg { color: white; }
+  & .app .sidebar nav a.active { background: var(--primary); box-shadow: none; font-weight: 650; }
+  & .app .sidebar nav a.active::before { background: var(--accent); }
+  & .app .topbar .button.topbar-create { background: var(--secondary); box-shadow: none; }
+  & .app .topbar .button.topbar-create:hover:not(:disabled) { background: var(--secondary-hover); }
+  & .workspace-footer { background: var(--surface); border-color: var(--line); }
+  & :is(.page-heading p,.stat-card small,.sidebar-profile small,.empty p,.auth-tags,.auth-story > small) { font-size: 12px; }
+  & .page-depth :is(.dashboard-hero,.profile-overview .profile-preview,.console-banner,.company-details),
+  & :is(.console-banner,.company-details,.dashboard-hero,.profile-preview,.welcome-banner) {
+    background: var(--soft);
+    border-color: var(--line);
+    color: var(--ink);
+    box-shadow: none;
+  }
+  & .page-depth :is(.dashboard-hero h2,.dashboard-hero p,.profile-preview strong), & .console-banner :is(h2,p) { color: var(--ink); }
+  & .depth-wave i { background: var(--teal); opacity: .42; box-shadow: none; }
+  & .wallet-overview { background: var(--holiday-fill); color: white; }
+  & .wallet-overview :is(h2,span,small,strong,a,.wallet-note) { color: white; }
+  & .wallet-overview a { text-decoration: underline; text-underline-offset: 3px; }
+  & .wallet-quota progress { accent-color: var(--accent); }
+  & :is(.text-link,.text-button,.eyebrow,.dashboard-library-link,.notification-item.unread h3,.file-name-button:hover,.project-title:hover,.boot > svg,.loading svg,.console-chart-day strong) { color: var(--teal); }
+  & :is(.file-icon.teal,.empty-icon,.stat-icon.teal,.badge,.topic-index,.notice-inline,.assistant-suggestion,.unread,.file-metadata,.console-action,.preview-text,.transcript-search-time) {
+    color: var(--teal);
+    background-color: var(--soft);
+    border-color: var(--line);
+  }
+  & :is(.tabs button,.tabs a,.pagination button,.season-options button,.icon-button) { min-height: 32px; min-width: 32px; }
+  & :is(.tabs button,.tabs a,.icon-button:not(.danger)) { color: var(--subtle); }
+  & .tabs :is(.active,[aria-selected="true"]), & .payment-audiences button[aria-pressed="true"] {
+    color: var(--teal);
+    background: var(--active);
+    border-color: var(--teal);
+    font-weight: 650;
+  }
+  & :is(.console-chart-track span,.progress > span,.activity-dot,.timeline-dot) { background: var(--teal); }
+  & :is(table,td,th) { border-color: var(--line); }
+  & th { background: var(--canvas); color: var(--subtle); }
+  & td { color: var(--ink); }
+  & tbody tr:hover { background-color: var(--soft); }
+  & :is(input:not([type="checkbox"],[type="radio"],[type="range"],[type="color"],[type="file"]),textarea,select,.search-field) {
+    background-color: var(--surface);
+    border-color: var(--field-line);
+    color: var(--ink);
+  }
+  & :is(.top-search,.search-field) input[type], & :is(.top-search,.search-field) input:not([type]) {
+    background: transparent;
+    border: none;
+    color: var(--ink);
+  }
+  & .top-search { background: transparent; }
+  & .top-search :is(input,kbd) { font-size: 12px; }
+  & :is(.tabs button, .tabs a, .sidebar nav a, .topbar-current, .auth-form label, .table-wrap td, .activity-item p) {
+    font-size: 13px;
+  }
+  & :is(th,.auth-form .eyebrow,.auth-story-content .eyebrow,.activity-item small,.stat-card small,.file-name-button) {
+    font-size: 12px;
+  }
+  & .auth-story-content p { font-size: 14px; }
+  & .auth-form :is(input,button.button) { min-height: 44px; font-size: 14px; }
+  & .auth-form-side .auth-form .eyebrow { font-size: 11px; }
+  & .app .sidebar nav a { font-size: 13px; }
+  & .app .sidebar nav a:not(.active) { color: var(--ink); }
+  & .app .sidebar nav a:not(.active):hover { background: var(--soft); color: var(--teal); }
+
+  & .app .sidebar nav a:focus-visible { outline-offset: -2px; }
+  & .app .sidebar nav a.active:focus-visible { outline-color: var(--accent); }
+  & .auth-story .brand:focus-visible, & .season-motion:focus-visible { outline-color: white; }
+  & .season-banner .season-message > span { color: white; }
+  & .season-banner .season-message > span svg { color: var(--accent); }
+  & :is(input,textarea)::placeholder { color: var(--subtle); opacity: 1; }
+  & :is(input,select,textarea):focus, & .search-field:focus-within { border-color: var(--focus); box-shadow: none; }
+  & :is(a,button,select,summary,input,textarea,[tabindex]):focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px var(--surface);
+  }
+  & .button:not(.secondary,.danger-button) {
+    background: var(--primary);
+    border-radius: var(--ui-control);
+    border-color: transparent;
+    color: white;
+  }
+  & .button:not(.secondary,.danger-button):hover:not(:disabled) { background: var(--primary-hover); }
+  & .button.secondary { background: var(--surface); border-color: var(--field-line); color: var(--teal); }
+  & :is(.button.secondary,.icon-button:not(.danger)):hover:not(:disabled) { background: var(--soft); color: var(--teal); }
+  & :is(button.button,input,select,textarea):disabled {
+    background: var(--disabled);
+    color: var(--subtle);
+    opacity: 1;
+    cursor: not-allowed;
+  }
+  & :is(.status,.toast,.success-box,.error-box,.console-health,.badge) { font-weight: 550; }
+  & :is(.status,.console-health) { font-size: 12px; }
+  & :is(.status-ready,.status-succeeded,.status-done,.success-box,.console-health.ok,.toast:not(.toast-error),.capability-ready) { --state: var(--ui-success); }
+  & :is(.status-processing,.status-running,.status-in_progress,.console-health.unknown,.unsaved) { --state: var(--ui-warning); }
+  & :is(.error-box,.toast-error,.danger-button,.status-failed,.console-health.error) { --state: var(--ui-error); }
+  & :is(.status-queued,.notice-inline) { --state: var(--ui-info); }
+  & :is(.status-ready,.status-succeeded,.status-done,.success-box,.console-health,.toast,.capability-ready,
+    .status-processing,.status-running,.status-in_progress,.error-box,.danger-button,.status-failed,.status-queued,.notice-inline) {
+    color: var(--state, var(--ink));
+    background: color-mix(in srgb, var(--state, var(--ink)) 6%, var(--surface));
+    border-color: color-mix(in srgb, var(--state, var(--ink)) 32%, var(--line));
+  }
+  & .danger:hover { background: color-mix(in srgb, var(--ui-error) 9%, var(--surface)); }
+  & .danger-button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ui-error) 14%, var(--surface));
+    color: var(--ui-error);
+  }
+  & :is(.editor-toolbar .search-field,.nested-card,.ocr-snapshot,.export-form,.subtitle-preview,.source-empty,
+    .upload-drop,.owner-row,.segment:hover,.topic-result,.assistant-message:not(.assistant-user)) {
+    background: var(--surface);
+    border-color: var(--line);
+    color: var(--ink);
+  }
+  & :is(.overview-permission p,.upload-drop p,.source-empty p,.owner-row small,.topic-teaser,.bookmark-note) { color: var(--subtle); }
+  & :is(.audio-art,.timestamp,.glossary-option.selected,.participant-email-tags > li,.export-kind,.assistant-greeting-icon) {
+    color: var(--teal);
+    background: var(--soft);
+    border-color: var(--line);
+  }
+  & .upload-drop:is(.drag,:focus-within,:hover) { background: var(--soft); border-color: var(--teal); }
+  & .progress { background: var(--line); }
+  & .status i { background-color: currentColor; }
+  & .topbar .top-search kbd { color: var(--subtle); background: var(--surface); }
+  & .app .season-motion { color: white; }
+  & .season-options button:disabled { cursor: wait; opacity: .75; }
+  & .assistant-dock, & .assistant-dialog {
+    --assistant-accent: var(--teal);
+    --assistant-ink: var(--ink);
+    --assistant-line: var(--line);
+    --assistant-surface: var(--soft);
+    --assistant-gradient: var(--holiday-fill);
+  }
+  & :is(.assistant-heading,.assistant-send,.assistant-trigger,.assistant-user) {
+    background: var(--holiday-fill);
+    border-color: transparent;
+    color: white;
+  }
+  & :is(.assistant-heading h2,.assistant-user strong,.assistant-heading .icon-button) { color: white; }
+  & .assistant-dialog :is(.assistant-panel,.assistant-log,.assistant-history) { background: var(--canvas); }
+  & .assistant-dialog :is(.assistant-composer,.assistant-scope,.assistant-control,.assistant-greeting-icon) {
+    background: var(--surface);
+    border-color: var(--line);
+    color: var(--teal);
+  }
+  & .assistant-dialog .assistant-heading .assistant-control { background: transparent; color: white; }
+  & .assistant-dialog .assistant-suggestion:hover:not(:disabled) { background: var(--soft); border-color: var(--teal); }
+  & .assistant-dialog .assistant-send:hover:not(:disabled) { background: var(--primary-hover); }
+  & .assistant-dialog .assistant-user > strong { color: white; }
+  & .auth-story { background: var(--holiday-fill); color: white; }
+  & .auth-story :is(.brand,h1,p,.auth-tags,small) { color: white; }
+  & .auth-story .auth-story-content > .eyebrow { color: white; font-size: 11px; }
+  & .auth-story .brand-icon { color: var(--accent); background: transparent; box-shadow: none; }
+  & .auth-story::after { border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+  & .auth-story .season-art { position: absolute; top: 0; right: 5%; height: clamp(70px, 8vw, 112px); pointer-events: none; }
+  & .auth-story .waveform i { background: var(--accent); }
+  & .auth-page .auth-form-side { background: var(--canvas); }
+  & .auth-form :is(h2,label) { color: var(--ink); }
+  & .auth-form p { color: var(--subtle); }
+  & .auth-page .auth-form .notice-inline { background: var(--surface); color: var(--ui-info); }
+  & .auth-page .auth-form .success-box { color: var(--ui-success); }
+  & .admin-console .console-panel .section-heading p { color: var(--ink); }
+  & .app .content :is(.tabs > button,.tabs > a) { min-height: 40px; padding-inline: 8px; }
+  & .app :is(.pagination,.tabs,.sidebar nav) :is(button,a):focus-visible { outline-offset: -2px; }
+  & .app .season-options button[aria-pressed="true"] { border-color: var(--teal); }
+}
+@media (max-width: 900px) {
+  .auth-story .season-art { max-width: 36%; }
+}
+@media (max-width: 580px) {
+  .auth-story .season-art { max-width: 30%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-season] :is(.card,.project-card,.stat-card,.button,.icon-button,.sidebar nav a) {
+    transition: none;
+    transform: none;
+  }
+}

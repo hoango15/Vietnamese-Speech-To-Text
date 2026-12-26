@@ -1,0 +1,9 @@
+.owner-row { display: flex; align-items: center; gap: 12px; padding: 15px 18px; border: 1px solid var(--border); background: #f7fbf9; border-radius: 8px; margin-bottom: 14px; }
+.owner-row > div { flex: 1; }
+.owner-row > svg { color: #466f60; }
+.owner-row strong, .member-row strong { overflow-wrap: anywhere; }
+.owner-row small, .member-row small { display: block; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
+.member-row { display: flex; align-items: center; gap: 13px; padding: 20px 0; border-bottom: 1px solid var(--border); }
+.member-row .grow { min-width: 0; }
+.member-permission { width: auto; max-width: 220px; }
+@media (max-width: 760px) { .member-row { flex-wrap: wrap; } }
