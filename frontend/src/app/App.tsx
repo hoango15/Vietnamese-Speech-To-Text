@@ -11,7 +11,7 @@ import ProjectPage from "../features/projects/ProjectPage";
 import { DashboardPage } from "../features/dashboard/DashboardPage";
 import { GlossaryPage } from "../features/glossary/GlossaryPage";
 import { SearchPage } from "../features/search/SearchPage";
-import { ProfilePage } from "../features/account/ProfilePage";
+import { ProfilePage } from "../features/profile/ProfilePage";
 import { WorkspaceSettingsPage } from "../features/settings/WorkspaceSettingsPage";
 import { NotificationsPage } from "../features/notifications/NotificationsPage";
 import { LogoutPage } from "../features/auth/LogoutPage";

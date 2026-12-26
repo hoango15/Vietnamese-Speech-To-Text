@@ -12,7 +12,7 @@ const roleNames: Record<string, string> = { ADMIN: "Quản trị viên", COMPANY
 export function ProfilePage() {
   const { user, update } = useAuth(), action = useAction();
   const resource = useResource<User>("/users/me");
-  const profile = resource.data ?? user;
+  const profile = resource.data?.user_id && typeof resource.data.full_name === "string" ? resource.data : user;
   const [name, setName] = useState(profile?.full_name ?? "");
   const [nameError, setNameError] = useState("");
   useEffect(() => { if (profile) setName(profile.full_name); }, [profile?.full_name]);

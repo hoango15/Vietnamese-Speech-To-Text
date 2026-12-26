@@ -107,3 +107,24 @@ it("preserves an active account when token refresh temporarily fails", async () 
   expect(host.textContent).toContain(session.user.email);
   expect(host.querySelector('[role="alert"]')).toBeNull();
 });
+
+it("loads avatars on demand and discards an image after the account changes", async () => {
+  let finish!: (response: Response) => void;
+  fetchMock.mockResolvedValueOnce(Response.json(session))
+    .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+  const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:avatar");
+  function AvatarView() {
+    const { avatarUrl, reloadAvatar } = useAuth();
+    return <><button onClick={() => reloadAvatar?.()}>Load avatar</button>{avatarUrl && <img src={avatarUrl} alt="Avatar" />}</>;
+  }
+  root = createRoot(host);
+  await act(async () => root!.render(<AuthProvider>{ready => ready ? <AvatarView /> : <p>Loading</p>}</AuthProvider>));
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
+  expect(fetchMock.mock.calls.at(-1)?.[0]).toBe("/api/users/me/avatar");
+  await act(() => api.setSession({ ...session, user: { ...session.user, user_id: "another" } }));
+  await act(async () => finish(new Response(new Blob(["avatar"], { type: "image/png" }))));
+  expect(create).not.toHaveBeenCalled();
+  expect(host.querySelector("img")).toBeNull();
+  create.mockRestore();
+});

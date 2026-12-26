@@ -6,6 +6,8 @@ export const AuthContext = createContext<{
   user: User | null;
   update: (user: User) => void;
   sessionEnded: boolean;
+  avatarUrl?: string;
+  reloadAvatar?: () => void;
 }>({ user: null, update: () => {}, sessionEnded: false });
 
 export function useAuth() {
@@ -21,6 +23,26 @@ export function AuthProvider({
     [sessionEnded, setSessionEnded] = useState(false),
     [ready, setReady] = useState(false);
   const hadSession = useRef(false);
+  const userId = session?.user.user_id;
+  const [avatar, setAvatar] = useState<{ userId: string; url: string }>();
+  const [avatarRequest, setAvatarRequest] = useState<{ userId: string; revision: number }>();
+  useEffect(() => {
+    if (!userId || avatarRequest?.userId !== userId) return;
+    const controller = new AbortController();
+    let url: string | undefined;
+    api.blob("/users/me/avatar", { signal: controller.signal }).then(image => {
+      if (controller.signal.aborted || !image.size || !image.type.startsWith("image/")) return;
+      url = URL.createObjectURL(image);
+      setAvatar({ userId, url });
+    }).catch(() => {});
+    return () => {
+      controller.abort();
+      if (url) {
+        URL.revokeObjectURL(url);
+        setAvatar(current => current?.url === url ? undefined : current);
+      }
+    };
+  }, [userId, avatarRequest]);
   useEffect(() => {
     api.onSession = (value) => {
       if (value) setSessionEnded(false);
@@ -41,6 +63,8 @@ export function AuthProvider({
       value={{
         user: session?.user ?? null,
         sessionEnded,
+        avatarUrl: avatar?.userId === userId ? avatar?.url : undefined,
+        reloadAvatar: () => { if (userId) setAvatarRequest(old => ({ userId, revision: (old?.revision ?? 0) + 1 })); },
         update: (user) => setSession((old) => (old ? { ...old, user } : null)),
       }}
     >
