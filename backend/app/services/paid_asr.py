@@ -148,5 +148,7 @@ def _request(path, language):
                                  'start_ms': words[0]['start_ms'], 'end_ms': words[-1]['end_ms']})
         return {'segments': segments, 'duration_ms': round(payload['metadata']['duration'] * 1000),
                 'language_code': alternative.get('detected_language') or language}
+    except httpx.TimeoutException:
+        raise RuntimeError('Deepgram phản hồi quá thời gian chờ. Có thể chạy lại tác vụ.') from None
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
         raise RuntimeError('Không nhận được kết quả hợp lệ từ Deepgram. Có thể chạy lại tác vụ.') from None
