@@ -146,6 +146,8 @@ def _request(path, language):
             if words:
                 segments.append({'segment_text': group['transcript'], 'words': words,
                                  'start_ms': words[0]['start_ms'], 'end_ms': words[-1]['end_ms']})
+        if not any(segment['segment_text'].strip() for segment in segments):
+            raise RuntimeError('Deepgram không trả về đoạn lời thoại nào. Hãy kiểm tra âm thanh và ngôn ngữ của tệp.')
         return {'segments': segments, 'duration_ms': round(payload['metadata']['duration'] * 1000),
                 'language_code': alternative.get('detected_language') or language}
     except httpx.TimeoutException:
