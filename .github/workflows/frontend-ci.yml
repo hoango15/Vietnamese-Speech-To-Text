@@ -25,10 +25,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      - run: npm run typecheck
       - run: npm test
       - run: npm run build
       - name: Verify Docker build context
@@ -42,6 +43,6 @@ jobs:
       - name: Build frontend Docker image
         run: docker build -t thanh-am-frontend:ci .
       - name: Check container routing and headers
-        run: bash scripts/test-container.sh thanh-am-frontend:ci
+        run: sh scripts/test-container.sh thanh-am-frontend:ci
       - name: Check delayed container startup
-        run: bash scripts/test-container-startup.sh thanh-am-frontend:ci
+        run: sh scripts/test-container-startup.sh thanh-am-frontend:ci
