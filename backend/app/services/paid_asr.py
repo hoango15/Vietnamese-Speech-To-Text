@@ -150,5 +150,7 @@ def _request(path, language):
                 'language_code': alternative.get('detected_language') or language}
     except httpx.TimeoutException:
         raise RuntimeError('Deepgram phản hồi quá thời gian chờ. Có thể chạy lại tác vụ.') from None
+    except httpx.TransportError as error:
+        raise RuntimeError(f'Kết nối tới Deepgram bị gián đoạn ({type(error).__name__}). Có thể chạy lại tác vụ.') from None
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
         raise RuntimeError('Không nhận được kết quả hợp lệ từ Deepgram. Có thể chạy lại tác vụ.') from None
