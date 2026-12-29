@@ -1,3 +1,4 @@
+import { collectPages, useFilters } from "../../../shared/ui/ListFilters";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -19,8 +20,12 @@ export function JobsPanel({ project }: { project: Project }) {
   const page = Number.isSafeInteger(pageValue) && pageValue > 0 ? pageValue : 1;
   const query = new URLSearchParams({ q, page: String(page), page_size: "20" });
   if (status) query.set("status", status);
+  const view = useFilters([["job_kind","Loại tác vụ"],["asr_model_name","Mô hình"],["created_at","Ngày tạo","date"]], () => filter({ jobs_page: "1" }));
+  if (view.filtering) { query.set("page", "1"); query.set("page_size", "100"); }
   const path = `/projects/${project.project_id}/jobs?${query}`;
-  const { data, setData, error, loading, reload } = useResource<List<Job>>(path);
+  const { data: raw, setData, error, loading, reload } = useResource<List<Job>>(path, false, view.filtering ? collectPages<List<Job>> : undefined);
+  const filtered = view.filtering && raw ? raw.items.filter(view.matches) : null;
+  const data = filtered && raw ? { ...raw, total: filtered.length, items: filtered.slice((page-1)*20, page*20) } : raw;
   const mutationVersion = useRef(0);
   const [backgroundError, setBackgroundError] = useState({ path, message: "" });
   const refreshError = backgroundError.path === path ? backgroundError.message : "";
@@ -41,7 +46,7 @@ export function JobsPanel({ project }: { project: Project }) {
       controller = request;
       const version = mutationVersion.current;
       try {
-        const updated = await api.request<List<Job>>(path, { signal: request.signal });
+        const updated = view.filtering ? await collectPages<List<Job>>(path, request.signal) : await api.request<List<Job>>(path, { signal: request.signal });
         if (!request.signal.aborted && version === mutationVersion.current) {
           setData(updated); setBackgroundError({ path, message: "" });
         }
@@ -52,7 +57,7 @@ export function JobsPanel({ project }: { project: Project }) {
     refreshHistory.current = () => { void update(true); };
     const timer = setInterval(() => { void update(); }, 2000);
     return () => { controller?.abort(); clearInterval(timer); refreshHistory.current = null; };
-  }, [path, loading, error, setData]);
+  }, [path, loading, error, setData, view.filtering]);
   useEffect(() => {
     if (!data || loading || error) return;
     const lastPage = Math.max(1, Math.ceil(data.total / 20));
@@ -94,6 +99,7 @@ export function JobsPanel({ project }: { project: Project }) {
         </select>
         <button className="button secondary small">Tìm kiếm</button>
       </form>
+      {view.filters}
       {refreshError && <ErrorBox error={refreshError} retry={refresh} />}
       {error ? (
         <ErrorBox error={error} retry={refresh} />
