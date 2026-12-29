@@ -1,0 +1,109 @@
+[
+  {
+    "source_id": "help-sign-in",
+    "title": "Đăng ký, đăng nhập và đổi mật khẩu",
+    "version": "2.0",
+    "approved_at": "2026-11-20",
+    "keywords": ["đăng nhập", "đăng ký", "đổi mật khẩu", "quên mật khẩu", "đặt lại mật khẩu", "login", "sign in", "password"],
+    "text": "Trên trang đăng nhập Thanh Âm, nhập email và mật khẩu của tài khoản. Chọn Đăng ký, nhập họ tên, email và mật khẩu để tạo tài khoản rồi tự đăng nhập; không cần xác nhận email hoặc OTP. Muốn đổi mật khẩu, vào Hồ sơ và nhập mật khẩu hiện tại cùng mật khẩu mới. Hệ thống không có chức năng quên mật khẩu qua email. Chỉ nhập mật khẩu vào biểu mẫu của Thanh Âm, không gửi qua chat.",
+    "page": "projects"
+  },
+  {
+    "source_id": "help-projects",
+    "title": "Tìm và quản lý dự án",
+    "version": "1.0",
+    "approved_at": "2026-11-20",
+    "keywords": ["dự án", "danh sách", "tìm dự án", "xem dự án", "cài đặt dự án", "thùng rác", "khôi phục", "project"],
+    "text": "Mở Dự án để xem danh sách bạn có quyền truy cập. Dự án cá nhân dành cho tài liệu cá nhân hoặc được chia sẻ riêng. Dự án công ty thuộc không gian làm việc của công ty. Trong dự án, người có quyền quản lý thấy nút Cài đặt dự án để chỉnh thông tin. Muốn mở lại dự án đã xóa mềm, vào thùng rác và chọn Khôi phục nếu bạn có quyền.",
+    "page": "projects"
+  },
+  {
+    "source_id": "help-upload",
+    "title": "Tải tệp và thu âm",
+    "version": "1.0",
+    "approved_at": "2026-11-20",
+    "keywords": ["tải tệp", "tải lên", "upload", "thêm tệp", "tệp nguồn", "file", "thu âm", "micro", "record"],
+    "text": "Mở dự án và vào Bản ghi nội dung hoặc Văn bản OCR để thêm tệp nguồn. Chọn tệp phù hợp với loại dự án và đợi tải xong. Nếu dự án hiển thị chức năng thu âm, hãy cấp quyền dùng micro trong trình duyệt và lưu bản thu vào dự án. Dùng bộ chọn tệp nguồn để chuyển giữa các tệp.",
+    "page": "project",
+    "tab": "content"
+  },
+  {
+    "source_id": "help-transcript",
+    "title": "Xem và chỉnh bản ghi nội dung",
+    "version": "1.0",
+    "approved_at": "2026-11-20",
+    "keywords": ["transcript", "bản ghi", "phiên âm", "chuyển giọng nói", "nhận dạng nội dung", "chỉnh transcript", "người nói", "mốc thời gian"],
+    "text": "Chọn tệp âm thanh hoặc video trong Bản ghi nội dung và chạy nhận dạng nếu tệp chưa có kết quả. Khi có bản ghi, mở các đoạn theo mốc thời gian để nghe lại. Nếu có quyền chỉnh sửa, bạn có thể sửa văn bản và thông tin người nói rồi lưu bản ghi.",
+    "page": "project",
+    "tab": "content"
+  },
+  {
+    "source_id": "help-ocr",
+    "title": "Nhận dạng và chỉnh văn bản OCR",
+    "version": "1.0",
+    "approved_at": "2026-11-20",
+    "keywords": ["ocr", "văn bản ocr", "nhận dạng chữ", "nhận dạng văn bản", "trích chữ", "ảnh", "scan"],
+    "text": "Mở dự án, chọn tệp ảnh và xem mục Văn bản OCR. Nếu chưa có kết quả, bắt đầu nhận dạng văn bản cho tệp đang chọn. Kiểm tra văn bản nhận dạng với ảnh gốc. Người có quyền chỉnh sửa có thể sửa và lưu lại. Mở Phụ đề & xuất tệp nếu cần tải văn bản ra khỏi dự án.",
+    "page": "project",
+    "tab": "content"
+  },
+  {
+    "source_id": "help-minutes",
+    "title": "Tạo và chỉnh biên bản",
+    "version": "1.0",
+    "approved_at": "2026-11-20",
+    "keywords": ["biên bản", "biên bản cuộc họp", "minutes", "quyết định", "việc cần làm", "công việc", "tạo biên bản"],
+    "text": "Xử lý tệp âm thanh hoặc video để có bản ghi nội dung. Mở Biên bản & công việc, chọn tệp nguồn và bấm Tạo biên bản khi có quyền. Xem thông báo trên màn hình trước khi tạo. Mở biên bản để rà soát tóm tắt, chủ đề, quyết định và việc cần làm. Chọn Lưu biên bản sau khi chỉnh sửa.",
+    "page": "project",
+    "tab": "minutes"
+  },
+  {
+    "source_id": "help-subtitles",
+    "title": "Tạo phụ đề SRT và VTT",
+    "version": "1.0",
+    "approved_at": "2026-11-20",
+    "keywords": ["srt", "vtt", "vietsub", "phụ đề", "subtitle", "caption", "xuất srt"],
+    "text": "Mở dự án, chọn tệp âm thanh hoặc video đã có bản ghi và vào Phụ đề & xuất tệp. Chọn Bản ghi làm nguồn và chọn SRT hoặc VTT trong danh sách định dạng. Bấm Tạo tệp xuất. Khi tệp xuất xuất hiện, bạn có thể xem trước và tải xuống theo quyền của mình.",
+    "page": "project",
+    "tab": "exports"
+  },
+  {
+    "source_id": "help-exports",
+    "title": "Xuất và tải kết quả",
+    "version": "1.0",
+    "approved_at": "2026-11-20",
+    "keywords": ["xuất tệp", "tải kết quả", "tải xuống", "export", "download", "docx", "txt", "pdf", "định dạng"],
+    "text": "Mở Phụ đề & xuất tệp trong dự án. Chọn tệp nguồn, chọn kết quả cần xuất như Bản ghi, Biên bản hoặc Văn bản OCR, rồi chọn một định dạng có trong danh sách. Bấm Tạo tệp xuất và dùng nút tải xuống của kết quả. Khi giao diện báo tệp xuất đã cũ sau một lần chỉnh sửa, hãy tạo lại từ nội dung mới.",
+    "page": "project",
+    "tab": "exports"
+  },
+  {
+    "source_id": "help-members",
+    "title": "Thành viên và quyền dự án",
+    "version": "1.0",
+    "approved_at": "2026-11-20",
+    "keywords": ["thành viên", "mời thành viên", "phân quyền", "đổi quyền", "chuyển chủ", "chia sẻ", "viewer", "editor", "member", "permission"],
+    "text": "Mở Thành viên trong dự án để xem ai có quyền truy cập. Quyền Chỉ xem và tải kết quả dành cho người đọc. Quyền Chỉnh sửa cho phép sửa nội dung theo quyền dự án. Tài khoản được phép quản lý thành viên có thể thêm người, chọn quyền hoặc gỡ quyền ngay trên màn hình. Tùy chọn chuyển người quản lý chỉ xuất hiện khi tài khoản và dự án đủ điều kiện.",
+    "page": "project",
+    "tab": "members"
+  },
+  {
+    "source_id": "help-jobs",
+    "title": "Theo dõi, hủy và thử lại tác vụ",
+    "version": "1.0",
+    "approved_at": "2026-11-20",
+    "keywords": ["tác vụ", "lịch sử xử lý", "trạng thái", "đang chạy", "đang chờ", "bị lỗi", "hủy xử lý", "thử lại", "job", "retry"],
+    "text": "Vào Lịch sử xử lý trong dự án để tìm tác vụ theo tên tệp hoặc mã và lọc theo trạng thái. Để bắt đầu nhận dạng, mở tệp nguồn và dùng nút xử lý trên tệp. Trong Lịch sử xử lý, dùng Hủy xử lý hoặc Thử lại nếu nút đó xuất hiện cho trạng thái hiện tại và quyền của bạn.",
+    "page": "project",
+    "tab": "jobs"
+  },
+  {
+    "source_id": "help-billing",
+    "title": "Ví, lượt miễn phí và thanh toán",
+    "version": "1.0",
+    "approved_at": "2026-11-20",
+    "keywords": ["thanh toán", "nạp điểm", "gói nạp", "ví cá nhân", "ví doanh nghiệp", "ví công ty", "điểm redis", "số dư", "lượt miễn phí", "vnpay", "billing", "payment", "topup"],
+    "text": "Mở Thanh toán để kiểm tra số dư, lượt miễn phí, gói nạp và lịch sử giao dịch theo dữ liệu hiện tại. Ví cá nhân dùng cho dự án cá nhân. Ví doanh nghiệp dùng chung cho dự án công ty và chủ doanh nghiệp có quyền nạp. Trước khi xử lý audio hoặc video, mục Xử lý tệp bằng tài nguyên cho biết báo giá và khả năng bắt đầu theo tệp đã chọn. Nếu cần nạp, chọn gói đang hiển thị và hoàn tất trên VNPAY.",
+    "page": "payments"
+  }
+]
