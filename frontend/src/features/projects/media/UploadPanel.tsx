@@ -328,6 +328,12 @@ export function UploadPanel({
           if (meeting) setMinutes(true);
           return true;
         }}
+        captionRequest={async (audio, signal) => {
+          const body = new FormData();
+          body.append("audio", audio, "caption.audio");
+          const result = await api.request<{ text: string }>(`/projects/${project.project_id}/live-captions`, { method: "POST", body, signal });
+          return result.text;
+        }}
         onDiscard={recorded => {
           if (file === recorded && !saved) {
             setFile(null);
