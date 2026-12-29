@@ -79,6 +79,22 @@ it("keeps recording the tab when optional microphone access is denied", async ()
   current.stop();
   expect(state().file?.size).toBeGreaterThan(0);
 });
+it("shows server captions while keeping the main recorder active", async () => {
+  vi.useFakeTimers();
+  const browser = browserRecording();
+  vi.stubGlobal("SpeechRecognition", undefined);
+  const preview = vi.fn().mockResolvedValue("nội dung cuộc họp");
+  let state: RecordingState;
+  const current = new RecordingSession("vi-VN", 100000, next => { state = next; }, undefined, preview);
+  sessions.push(current);
+  await current.start();
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(preview).toHaveBeenCalledOnce();
+  expect(state!.text).toBe("nội dung cuộc họp");
+  expect(browser.Recorder.instances[0].state).toBe("recording");
+  current.stop();
+  expect(state!.file?.size).toBeGreaterThan(0);
+});
 it("replaces interim results, deduplicates finals and retains them across speech sessions", async () => {
   vi.useFakeTimers();
   const browser = browserRecording(), { current, state } = session();

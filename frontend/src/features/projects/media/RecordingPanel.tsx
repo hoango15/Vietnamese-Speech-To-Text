@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { Mic, Monitor, Square } from "lucide-react";
 import { ErrorBox } from "../../../shared/ui/components";
 import { bytes, time } from "../../../shared/lib/format";
-import { meetingRecordingSupported, RecordingSession, recordingSupported, type RecordingState } from "./recording";
+import { meetingRecordingSupported, RecordingSession, recordingSupported, type CaptionRequest, type RecordingState } from "./recording";
 
 const empty: RecordingState = { phase: "idle", text: "", interim: "", seconds: 0, file: null, error: "", speechError: "" };
 
-export function RecordingPanel({ onSelect, onDiscard, onDirty, onActive, maxBytes, language, disabled, savedFile }: {
+export function RecordingPanel({ onSelect, onDiscard, onDirty, onActive, maxBytes, language, disabled, savedFile, captionRequest }: {
   onSelect: (file: File, meeting?: boolean) => boolean;
   onDiscard?: (file: File | null) => void;
   onDirty?: (dirty: boolean) => void;
@@ -15,6 +15,7 @@ export function RecordingPanel({ onSelect, onDiscard, onDirty, onActive, maxByte
   language: string;
   disabled: boolean;
   savedFile?: File | null;
+  captionRequest?: CaptionRequest;
 }) {
   const [state, setState] = useState(empty), [preview, setPreview] = useState(""),
     [textUrl, setTextUrl] = useState(""), [draft, setDraft] = useState<string | null>(null),
@@ -26,7 +27,7 @@ export function RecordingPanel({ onSelect, onDiscard, onDirty, onActive, maxByte
   const text = draft ?? [state.text, state.interim].filter(Boolean).join(" ");
   const limit = Math.min(maxBytes, 100 * 1024 * 1024);
   const dirty = active || !!(state.file && !downloadedAudio && state.file !== savedFile) || !!(text && text !== downloadedText);
-  const supported = recordingSupported(true);
+  const supported = recordingSupported(!captionRequest);
   const meetingSupported = meetingRecordingSupported();
   useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false); }, [dirty, onDirty]);
   useEffect(() => { onActive?.(active); return () => onActive?.(false); }, [active, onActive]);
@@ -53,13 +54,13 @@ export function RecordingPanel({ onSelect, onDiscard, onDirty, onActive, maxByte
     if (disabled || active || session.current) return;
     setMeeting(fromMeeting);
     const current = new RecordingSession(language === "en" ? "en-US" : language === "vi" || language === "auto" ? "vi-VN" : language,
-      limit, setState, fromMeeting ? { kind: "meeting", microphone: includeMicrophone } : { kind: "microphone" });
+      limit, setState, fromMeeting ? { kind: "meeting", microphone: includeMicrophone } : { kind: "microphone" }, captionRequest);
     session.current = current;
     void current.start();
   }
   return <section className="recording-panel" aria-label="Thu âm trực tiếp">
     <h3><Mic size={17} /> Thu âm trực tiếp</h3>
-    <p className="small-text muted">{"Trình duyệt nhận dạng lời nói khi bạn cấp quyền micro."} Tối đa 60 phút hoặc {bytes(limit)}. Tải TXT để giữ chữ nháp.</p>
+    <p className="small-text muted">{captionRequest ? "Thanh Âm xử lý các đoạn khoảng 10 giây bằng Whisper trên máy chủ để hiện chữ nháp." : "Trình duyệt nhận dạng lời nói khi bạn cấp quyền micro."} Tối đa 60 phút hoặc {bytes(limit)}. Tải TXT để giữ chữ nháp.</p>
     {!supported && !meetingSupported && <p role="status">Dùng trình duyệt hỗ trợ thu âm trên localhost hoặc HTTPS.</p>}
     {state.phase === "idle" && meetingSupported && <>
       <p className="small-text muted">Với Meet, Teams hoặc Zoom trên web, chọn tab cuộc họp và bật chia sẻ âm thanh. Hãy thông báo cho người tham gia trước khi thu.</p>

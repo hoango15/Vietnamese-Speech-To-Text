@@ -60,8 +60,12 @@ export class RecordingSession {
   private timer?: ReturnType<typeof setInterval>;
   private restart?: ReturnType<typeof setTimeout>;
   private speechTimeout?: ReturnType<typeof setTimeout>;
+  private previewRecorder?: MediaRecorder;
+  private previewTimer?: ReturnType<typeof setTimeout>;
+  private previewRequest?: AbortController;
+
   constructor(private language: string, private maxBytes: number, private changed: (state: RecordingState) => void,
-    private source: RecordingSource = { kind: "microphone" }) {}
+    private source: RecordingSource = { kind: "microphone" }, private captionRequest?: CaptionRequest) {}
   private update(patch: Partial<RecordingState>) {
     if (this.disposed) return;
     this.state = { ...this.state, ...patch };
@@ -124,7 +128,7 @@ export class RecordingSession {
   async start() {
     if (this.disposed || this.state.phase !== "idle") return;
     const meeting = this.source.kind === "meeting";
-    if (!(meeting ? meetingRecordingSupported() : recordingSupported())) {
+    if (!(meeting ? meetingRecordingSupported() : recordingSupported(!this.captionRequest))) {
       this.update({ phase: "stopped", error: "Thu âm có chữ trực tiếp cần Chrome/Edge, micro và localhost hoặc HTTPS." });
       return;
     }
@@ -182,7 +186,8 @@ export class RecordingSession {
           this.stop();
         }
       }, 1000);
-      if (!meeting || meetingCaptionsSupported()) this.startSpeech();
+      if (this.captionRequest) this.captureCaptionSegment(stream);
+      else if (!meeting || meetingCaptionsSupported()) this.startSpeech();
       else this.update({ speechError: "Dùng Chrome 135 trở lên để hiện chữ từ tab. Âm thanh vẫn đang được thu." });
     } catch (error) {
       this.releaseTracks();
@@ -198,6 +203,53 @@ export class RecordingSession {
         : name === "NotFoundError" ? "Không tìm thấy micro. Kết nối micro rồi thử lại."
         : "Không mở được micro. Đóng ứng dụng đang dùng micro rồi thử lại." });
     }
+  }
+  private captureCaptionSegment(stream: MediaStream) {
+    if (this.disposed || this.state.phase !== "recording" || !this.captionRequest) return;
+    const chunks: Blob[] = [];
+    try {
+      const recorder = this.previewRecorder = new MediaRecorder(stream, { mimeType: recordingMime(), audioBitsPerSecond: 32000 });
+      recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+      recorder.onerror = () => {
+        this.stopCaptionSegments();
+        this.update({ speechError: "Không thể đọc âm thanh để hiện chữ. Bản thu chính vẫn tiếp tục." });
+      };
+      recorder.onstop = () => {
+        if (this.disposed || this.state.phase !== "recording" || this.previewRecorder !== recorder) return;
+        if (chunks.length && !this.previewRequest) {
+          void this.sendCaptionSegment(new Blob(chunks, { type: recorder.mimeType }));
+        }
+        this.captureCaptionSegment(stream);
+      };
+      recorder.start();
+      this.previewTimer = setTimeout(() => { if (recorder.state === "recording") recorder.stop(); }, 10000);
+    } catch {
+      this.stopCaptionSegments();
+      this.update({ speechError: "Không khởi động được phần hiện chữ. Bản thu chính vẫn tiếp tục." });
+    }
+  }
+  private async sendCaptionSegment(audio: Blob) {
+    if (!this.captionRequest) return;
+    const request = this.previewRequest = new AbortController();
+    try {
+      const text = (await this.captionRequest(audio, request.signal)).trim();
+      if (!request.signal.aborted) {
+        this.update({ text: [this.state.text, text].filter(Boolean).join(" "), speechError: "" });
+      }
+    } catch {
+      if (!request.signal.aborted) this.update({ speechError: "Chưa nhận dạng kịp đoạn vừa thu. Hệ thống sẽ thử đoạn tiếp theo, bản thu chính vẫn tiếp tục." });
+    } finally {
+      if (this.previewRequest === request) this.previewRequest = undefined;
+    }
+  }
+  private stopCaptionSegments() {
+    clearTimeout(this.previewTimer);
+    this.previewRequest?.abort();
+    const recorder = this.previewRecorder;
+    this.previewRecorder = undefined;
+    if (!recorder) return;
+    recorder.onstop = recorder.ondataavailable = recorder.onerror = null;
+    if (recorder.state !== "inactive") recorder.stop();
   }
   private startSpeech() {
     if (this.disposed || this.speechFailed || this.state.phase !== "recording") return;
@@ -295,6 +347,7 @@ export class RecordingSession {
     this.update({ phase: requesting ? "stopped" : "stopping" });
     clearInterval(this.timer);
     clearTimeout(this.restart);
+    this.stopCaptionSegments();
     try { this.speech?.stop(); } catch { this.detachSpeech(); }
     // Allow the service's final result after stop, then release its connection.
     this.speechTimeout = setTimeout(() => this.detachSpeech(), 1000);
@@ -309,6 +362,7 @@ export class RecordingSession {
   dispose() {
     this.disposed = true;
     clearInterval(this.timer); clearTimeout(this.restart); clearTimeout(this.speechTimeout);
+    this.stopCaptionSegments();
     this.detachSpeech();
     if (this.recorder) {
       this.recorder.ondataavailable = this.recorder.onstop = this.recorder.onerror = null;
