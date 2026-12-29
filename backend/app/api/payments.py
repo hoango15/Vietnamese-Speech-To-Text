@@ -1,5 +1,7 @@
 """Server-priced VNPAY orders with backend Return/IPN handling adapted from HKDN_."""
 import logging
+from threading import Lock
+from time import monotonic
 from datetime import datetime, timedelta, timezone
 from ipaddress import ip_address
 from re import fullmatch
@@ -15,7 +17,7 @@ from psycopg.types.json import Jsonb
 
 from . import jobs
 from .auth import StrictBody
-from .jobs import JobBody, create_job, job_data, prepare_job
+from .jobs import JobBody, billing_asr_model, create_job, job_data, prepare_job
 from ..core import config
 from ..core.access import visible_project_ids
 from ..core.db import all_rows, audit, connection, one
@@ -59,7 +61,7 @@ def vnpay_client():
 
 def job_options(body):
     return JobBody.model_validate(body.model_dump(include=set(JobBody.model_fields))).model_dump(
-        mode='json', exclude={'payment_id','confirmed_credits','admin_asr_provider'})
+        mode='json', exclude={'payment_id','confirmed_credits','admin_asr_provider','billing_mode'})
 
 
 def quote_data(conn, user, body):
@@ -90,6 +92,52 @@ def package_catalog(user=Depends(current_user)):
         return {'items': resources.packages(conn)}
 
 
+# Short-lived demo sessions for the single API process. Never create a payment or wallet entry.
+_demos = {}
+_demo_lock = Lock()
+
+
+class DemoRequest(StrictBody):
+    package_code: str = Field(min_length=1, max_length=120)
+
+
+def _demo_state(token, confirm=False):
+    with _demo_lock:
+        demo = _demos.get(token)
+        if not demo or demo['deadline'] <= monotonic():
+            _demos.pop(token, None)
+            raise HTTPException(410, 'Mã QR đã hết hạn hoặc không tồn tại')
+        if confirm:
+            demo['confirmed'] = True
+        return {'name': demo['name'], 'amount': demo['amount'], 'confirmed': demo['confirmed'],
+                'seconds': max(0, int(demo['deadline'] - monotonic() + 0.999))}
+
+
+@router.post('/demo-qr')
+def create_demo(body: DemoRequest, user=Depends(current_user)):
+    with connection() as conn:
+        item = resources.package(body.package_code, conn)
+    token = uuid4()
+    with _demo_lock:
+        now = monotonic()
+        while _demos and next(iter(_demos.values()))['deadline'] <= now:
+            del _demos[next(iter(_demos))]
+        if len(_demos) >= 2000:
+            raise HTTPException(429, 'Quá nhiều mã thử đang hoạt động')
+        _demos[token] = dict(name=item['name'], amount=item['amount_vnd'], confirmed=False, deadline=now+300)
+    return {'token': token, **_demo_state(token)}
+
+
+@router.get('/demo-qr/{token}')
+def read_demo(token: UUID):
+    return _demo_state(token)
+
+
+@router.post('/demo-qr/{token}/confirm')
+def confirm_demo(token: UUID):
+    return _demo_state(token, confirm=True)
+
+
 class ManagedPackage(StrictBody):
     name: str = Field(min_length=1, max_length=120)
     audience: Literal['PERSONAL','BUSINESS']
@@ -100,6 +148,7 @@ class ManagedPackage(StrictBody):
 
 class ManualCredit(StrictBody):
     user_id: UUID
+    company_id: UUID | None = None
     amount: int = Field(gt=0, le=1000000000)
     reason: str = Field(min_length=3, max_length=500)
     request_id: UUID
@@ -136,24 +185,31 @@ def save_managed_package(code: str, body: ManagedPackage, user=Depends(current_u
 def add_manual_credit(body: ManualCredit, user=Depends(current_user)):
     require_role(user, 'ADMIN')
     with connection() as conn:
+        if body.company_id:
+            company = one(conn, 'SELECT owner_user_id FROM company WHERE company_id=%s FOR SHARE', (body.company_id,))
+            if not company:
+                raise HTTPException(404, 'Không tìm thấy công ty.')
+            if company['owner_user_id'] != body.user_id:
+                raise HTTPException(409, 'Công ty đã đổi chủ. Hãy tải lại và chọn người nhận hiện tại.')
         target = one(conn,'SELECT user_id FROM app_user WHERE user_id=%s AND is_active FOR SHARE',(body.user_id,))
         if not target:
             raise HTTPException(404,'Không tìm thấy người dùng đang hoạt động.')
-        wallet = resources.wallet(conn,user_id=body.user_id,lock=True)
+        wallet = resources.wallet(conn,user_id=body.user_id,company_id=body.company_id,lock=True)
         entry = one(conn, '''INSERT INTO resource_entry(wallet_id,user_id,entry_kind,amount,adjustment_request_id,
                 adjustment_actor_id,adjustment_reason) VALUES (%s,%s,'ADMIN_CREDIT',%s,%s,%s,%s)
             ON CONFLICT (organization_id,adjustment_request_id) DO NOTHING RETURNING entry_id''',
             (wallet['wallet_id'],body.user_id,body.amount,body.request_id,user['user_id'],body.reason))
         if not entry:
-            previous = one(conn,'''SELECT user_id,amount,adjustment_actor_id,adjustment_reason FROM resource_entry
+            previous = one(conn,'''SELECT wallet_id,user_id,amount,adjustment_actor_id,adjustment_reason FROM resource_entry
                 WHERE adjustment_request_id=%s''',(body.request_id,))
-            if previous != {'user_id':body.user_id,'amount':body.amount,'adjustment_actor_id':user['user_id'],'adjustment_reason':body.reason}:
+            if previous != {'wallet_id':wallet['wallet_id'],'user_id':body.user_id,'amount':body.amount,
+                            'adjustment_actor_id':user['user_id'],'adjustment_reason':body.reason}:
                 raise HTTPException(409,'Mã yêu cầu đã được dùng cho thao tác khác.')
             return {'balance':wallet['balance']}
         balance = one(conn,'''UPDATE resource_wallet SET balance=balance+%s,updated_at=now()
             WHERE wallet_id=%s RETURNING balance''',(body.amount,wallet['wallet_id']))
         audit(conn,user['user_id'],'ADMIN_CREDIT','user',body.user_id,
-              {'credits':body.amount,'reason':body.reason,'entry_id':str(entry['entry_id'])})
+              {'credits':body.amount,'reason':body.reason,'entry_id':str(entry['entry_id'])},company_id=body.company_id)
         return balance
 
 
@@ -190,11 +246,13 @@ def resource_quote(body: PaymentCreateRequest, user=Depends(current_user)):
         if kind != 'TRANSCRIBE':
             raise HTTPException(422, 'Điểm tài nguyên áp dụng cho âm thanh hoặc video')
         from ..services import paid_asr
-        quote = resources.quote(conn, user, body.project_id, media)
-        if paid_asr.enabled() and quote['cost_credits'] > 0:
+        quote = resources.quote(conn, user, body.project_id, media, body.billing_mode)
+        if body.billing_mode == 'free':
+            model = billing_asr_model('free', model)
+        if body.billing_mode == 'paid' or (paid_asr.enabled() and quote['cost_credits'] > 0):
             model = paid_asr.MODEL
-            quote['can_start'] = quote['can_start'] and paid_asr.ready()
-            quote['provider_ready'] = paid_asr.ready()
+            quote['provider_ready'] = paid_asr.available()
+            quote['can_start'] = quote['can_start'] and quote['provider_ready']
         return {**quote, 'asr_model': model,
                 'asr_provider': 'Deepgram' if model == paid_asr.MODEL else 'Colab' if model == 'colab-whisper' else 'Whisper cục bộ',
                 'diarization_requested': body.is_diarization_requested}
@@ -208,10 +266,12 @@ def resource_usage(user=Depends(current_user)):
                    CASE j.asr_model_name WHEN 'deepgram-nova-3' THEN 'Deepgram'
                         WHEN 'colab-whisper' THEN 'Colab' ELSE 'Whisper cục bộ' END AS asr_provider,
                    j.is_diarization_requested, j.job_status_code, j.created_at,
-                   -e.amount AS charged_credits
+                   -e.amount-COALESCE(refund.amount,0) AS charged_credits,
+                   refund.amount AS refunded_credits
             FROM processing_job j
             JOIN media_file m ON m.media_file_id=j.media_file_id
-            LEFT JOIN resource_entry e ON e.job_id=j.job_id
+            LEFT JOIN resource_entry e ON e.job_id=j.job_id AND e.entry_kind IN ('PROCESS','FREE')
+            LEFT JOIN resource_entry refund ON refund.job_id=j.job_id AND refund.entry_kind='JOB_CANCEL'
             WHERE j.requested_by_user_id=%s AND j.job_kind='TRANSCRIBE'
               AND j.project_id=ANY(%s::uuid[])
             ORDER BY j.created_at DESC, j.job_id DESC LIMIT 20

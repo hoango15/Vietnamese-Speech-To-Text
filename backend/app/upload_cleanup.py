@@ -1,4 +1,4 @@
-"""Expire incomplete uploads and remove their temporary files."""
+"""Clean up expired uploads and projects in the trash."""
 import argparse
 import logging
 import time
@@ -7,6 +7,7 @@ import psycopg
 
 from .core import config
 from .core.db import all_rows, connection
+from .services.project_trash import cleanup_project_files, purge_expired_projects
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,13 @@ if __name__ == '__main__':
             if not args.continuous:
                 raise
             logger.warning('Upload cleanup deferred (%s)', type(error).__name__)
+        for task in (purge_expired_projects, cleanup_project_files):
+            try:
+                task()
+            except psycopg.Error as error:
+                if not args.continuous:
+                    raise
+                logger.warning('%s deferred (%s)', task.__name__, type(error).__name__)
         if not args.continuous:
             break
         time.sleep(60)

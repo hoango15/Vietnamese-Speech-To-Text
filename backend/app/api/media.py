@@ -227,7 +227,11 @@ def complete(upload_id:UUID,user=Depends(current_user)):
         with connection() as conn:
             get_upload(conn,user,upload_id,write=True)
             row=one(conn,'SELECT *,expires_at>now() AS valid FROM upload_session WHERE upload_id=%s FOR UPDATE',(upload_id,))
-            if row['upload_status_code']=='COMPLETED':return one(conn,'SELECT * FROM media_file WHERE storage_key=%s',(row['storage_key'],))
+            if row['upload_status_code']=='COMPLETED':
+                media=one(conn,'SELECT * FROM media_file WHERE storage_key=%s AND trashed_at IS NULL',(row['storage_key'],))
+                if not media:
+                    raise HTTPException(404,'Tệp không còn trong kho tệp')
+                return media
             if row['upload_status_code'] not in ('INITIATED','UPLOADING') or not row['valid']:
                 raise HTTPException(409,'Phiên upload đã đóng hoặc hết hạn')
             if row['uploaded_size_bytes']!=row['expected_size_bytes']:raise HTTPException(409,'Tệp chưa tải xong')
@@ -284,7 +288,7 @@ def cancel(upload_id:UUID,user=Depends(current_user)):
 def media_list(project_id:UUID,user=Depends(current_user)):
     with connection() as conn:
         project(conn,user,project_id)
-        rows=all_rows(conn,'SELECT * FROM media_file WHERE project_id=%s ORDER BY created_at DESC',(project_id,))
+        rows=all_rows(conn,'SELECT * FROM media_file WHERE trashed_at IS NULL AND project_id=%s ORDER BY created_at DESC',(project_id,))
         return {'items':rows,'total':len(rows)}
 
 
@@ -326,13 +330,20 @@ def delete_media(media_id:UUID,user=Depends(current_user)):
     with connection() as conn:
         row=resource(conn,user,'media_file','media_file_id',media_id,manage=True)
         conn.execute('SELECT project_id FROM project WHERE project_id=%s FOR UPDATE',(row['project_id'],))
-        if one(conn,'SELECT 1 FROM processing_job WHERE media_file_id=%s LIMIT 1',(media_id,)) or one(conn,'SELECT 1 FROM ocr_document WHERE media_file_id=%s LIMIT 1',(media_id,)):
-            raise HTTPException(409,'Tệp đã có lịch sử xử lý. Hãy đưa dự án vào thùng rác để giữ lịch sử nhất quán.')
-        conn.execute('DELETE FROM media_file WHERE media_file_id=%s',(media_id,))
-        if row['is_current']:
-            conn.execute('''UPDATE media_file SET is_current=true WHERE media_file_id=(
-                SELECT media_file_id FROM media_file WHERE project_id=%s AND media_kind_code LIKE 'ORIGINAL_%%'
-                ORDER BY created_at DESC,media_file_id DESC LIMIT 1)''',(row['project_id'],))
-        audit(conn,user['user_id'],'DELETE_MEDIA','project',row['project_id'])
-    config.storage_path(row['storage_key']).unlink(missing_ok=True)
+        project(conn,user,row['project_id'],manage=True)
+        blocked = 'Tệp đã có lịch sử xử lý hoặc kết quả liên quan. Hãy đưa dự án vào thùng rác để giữ lịch sử nhất quán.'
+        if any(one(conn,f'SELECT 1 FROM {table} WHERE media_file_id=%s LIMIT 1',(media_id,))
+               for table in ('processing_job','ocr_document','transcript','speaker','export_file')):
+            raise HTTPException(409,blocked)
+        row=one(conn,"""UPDATE media_file SET trashed_at=now(),is_current=false
+            WHERE media_file_id=%s AND trashed_at IS NULL AND media_kind_code LIKE 'ORIGINAL_%%'
+            RETURNING project_id""",(media_id,))
+        if not row:
+            raise HTTPException(404,'Không tìm thấy tệp')
+        conn.execute('''UPDATE media_file SET is_current=true WHERE media_file_id=(
+            SELECT media_file_id FROM media_file WHERE project_id=%s AND trashed_at IS NULL
+            AND media_kind_code LIKE 'ORIGINAL_%%' AND NOT EXISTS (
+                SELECT 1 FROM media_file WHERE project_id=%s AND is_current)
+            ORDER BY created_at DESC,media_file_id DESC LIMIT 1)''',(row['project_id'],row['project_id']))
+        audit(conn,user['user_id'],'TRASH_MEDIA','project',row['project_id'],{'id':str(media_id)})
     return {'ok':True}

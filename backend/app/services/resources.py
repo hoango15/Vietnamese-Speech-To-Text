@@ -104,7 +104,7 @@ def point_cost(duration_ms):
     return (duration_ms + MS_PER_CREDIT - 1) // MS_PER_CREDIT
 
 
-def quote(conn, user, pid, media):
+def quote(conn, user, pid, media, billing_mode=None):
     data = summary(conn, user)
     project = one(conn, 'SELECT project_scope,company_id FROM project WHERE project_id=%s', (pid,))
     audience = 'BUSINESS' if project['project_scope'] == 'TEAM' else 'PERSONAL'
@@ -113,6 +113,12 @@ def quote(conn, user, pid, media):
         raise HTTPException(403, 'Không có quyền sử dụng ví doanh nghiệp')
     cost = point_cost(media['duration_ms'])
     free = data['unlimited'] or (media['duration_ms'] <= FREE_MAX_DURATION_MS and data['free_remaining'] > 0)
+    if billing_mode == 'paid':
+        if not config.VNPAY_ENABLED or data['unlimited']:
+            raise HTTPException(422, 'Chế độ trả phí hiện không áp dụng cho tài khoản này')
+        free = False
+    if billing_mode == 'free' and config.VNPAY_ENABLED and not free:
+        raise HTTPException(422, 'Tệp vượt giới hạn miễn phí hoặc bạn đã hết lượt miễn phí hôm nay')
     charge = 0 if free or not config.VNPAY_ENABLED else cost
     balance = selected['balance'] if selected else 0
     return {'file_name': media['file_name'], 'duration_ms': media['duration_ms'], 'is_free': free,
@@ -121,7 +127,7 @@ def quote(conn, user, pid, media):
             'free_max_minutes': data['free_max_minutes'], 'billing_enabled': config.VNPAY_ENABLED}
 
 
-def consume_resources(conn, user, pid, media, job_id, confirmed_credits=None):
+def consume_resources(conn, user, pid, media, job_id, confirmed_credits=None, billing_mode=None):
     from . import paid_asr
     current = actor(conn, user)
     if current['user_role_code'] == 'ADMIN':
@@ -136,16 +142,17 @@ def consume_resources(conn, user, pid, media, job_id, confirmed_credits=None):
         ON CONFLICT(user_id,usage_date) DO NOTHING''', (user['user_id'], day))
     daily = one(conn, 'SELECT used FROM resource_daily_usage WHERE user_id=%s AND usage_date=%s FOR UPDATE', (user['user_id'], day))
     free = media['duration_ms'] <= FREE_MAX_DURATION_MS and daily['used'] < daily_limit(current)
-    if free:
+    if billing_mode == 'free' and not free:
+        raise HTTPException(422, 'Tệp vượt giới hạn miễn phí hoặc bạn đã hết lượt miễn phí hôm nay')
+    if free and billing_mode != 'paid':
         selected = wallet(conn, user_id=user['user_id'])
         conn.execute('UPDATE resource_daily_usage SET used=used+1 WHERE user_id=%s AND usage_date=%s', (user['user_id'], day))
         amount, kind = 0, 'FREE'
     else:
-        if paid_asr.enabled():
-            if confirmed_credits != cost:
-                raise HTTPException(402, 'Hãy xem báo giá và xác nhận số điểm trước khi dùng Deepgram.')
-            if not paid_asr.ready():
-                raise HTTPException(503, 'Deepgram chưa được cấu hình trên máy chủ.')
+        if (billing_mode == 'paid' or paid_asr.enabled()) and confirmed_credits != cost:
+            raise HTTPException(402, 'Hãy xem báo giá và xác nhận số điểm trước khi xử lý.')
+        if (billing_mode == 'paid' or paid_asr.enabled()) and not paid_asr.available():
+            raise HTTPException(503, 'Chưa cấu hình API nhận dạng trả phí.')
         selected = wallet(conn, company_id=project['company_id'], lock=True) if project['project_scope'] == 'TEAM' else wallet(conn, user_id=user['user_id'], lock=True)
         if selected['balance'] < cost:
             raise HTTPException(402, f'Không đủ điểm Redis. Cần {cost} điểm; còn {selected["balance"]} điểm. Hãy nạp thêm vào ví phù hợp.')

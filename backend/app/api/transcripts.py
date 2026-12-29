@@ -1,5 +1,6 @@
 from uuid import UUID
 from fastapi import APIRouter,Depends,HTTPException
+from fastapi.responses import Response
 from pydantic import ConfigDict,Field,model_validator
 from psycopg.types.json import Jsonb
 from .auth import StrictBody
@@ -56,8 +57,21 @@ def get_transcript(transcript_id:UUID,user=Depends(current_user)):
     with connection() as conn:return transcript_data(conn,resource(conn,user,'transcript','transcript_id',transcript_id))
 
 
+@router.get('/transcripts/{transcript_id}/download')
+def download_transcript(transcript_id: UUID, user=Depends(current_user)):
+    with connection() as conn:
+        transcript = resource(conn, user, 'transcript', 'transcript_id', transcript_id)
+        segments = all_rows(conn, '''SELECT segment_text FROM transcript_segment
+            WHERE transcript_id=%s ORDER BY segment_no''', (transcript_id,))
+    filename = f'ban-ghi-v{transcript["version_no"]}.txt'
+    return Response('\n'.join(segment['segment_text'] for segment in segments),
+                    media_type='text/plain',
+                    headers={'Content-Disposition': f'attachment; filename="{filename}"'})
+
+
 class SegmentBody(StrictBody):
     segment_id:UUID|None=None
+    source_ids:list[UUID]|None=Field(default=None,max_length=20000)
     start_ms:int=Field(ge=0,le=2147483647)
     end_ms:int=Field(gt=0,le=2147483647)
     segment_text:str=Field(min_length=1,max_length=50000)
@@ -96,13 +110,18 @@ def save_transcript(conn,user,transcript_id,body):
             raise HTTPException(422,'Timestamp vượt quá thời lượng media')
     version=one(conn,'SELECT COALESCE(max(version_no),0)+1 AS n FROM transcript WHERE project_id=%s',(pid,))['n']
     conn.execute('UPDATE transcript SET is_current=false WHERE project_id=%s AND media_file_id IS NOT DISTINCT FROM %s AND is_current',(pid,old['media_file_id']))
-    row=one(conn,'''INSERT INTO transcript(project_id,job_id,media_file_id,version_no,transcript_source_code,revision,created_by_user_id)
-        VALUES (%s,%s,%s,%s,'EDITED',%s,%s) RETURNING *''',(pid,old['job_id'],old['media_file_id'],version,old['revision']+1,user['user_id']))
+    row=one(conn,'''INSERT INTO transcript(project_id,job_id,media_file_id,version_no,transcript_source_code,revision,created_by_user_id,language_code)
+        VALUES (%s,%s,%s,%s,'EDITED',%s,%s,%s) RETURNING *''',
+        (pid,old['job_id'],old['media_file_id'],version,old['revision']+1,user['user_id'],old['language_code']))
     for i,s in enumerate(body.segments,1):
-        sid=one(conn,'''INSERT INTO transcript_segment(transcript_id,segment_no,speaker_id,start_ms,end_ms,segment_text,is_edited)
-            VALUES (%s,%s,%s,%s,%s,%s,true) RETURNING segment_id''',
-            (row['transcript_id'],i,s.speaker_id,s.start_ms,s.end_ms,s.segment_text))['segment_id']
         key=(s.start_ms,s.end_ms,s.segment_text)
+        # Split and merged segments reference only sources in this saved revision.
+        ids = s.source_ids if s.source_ids is not None else [s.segment_id or old_by_content.get(key)]
+        originals = [old_by_id.get(source_id, {}).get('original_text') for source_id in dict.fromkeys(ids)]
+        original = ' '.join(filter(None, originals)) or None
+        sid=one(conn,'''INSERT INTO transcript_segment(transcript_id,segment_no,speaker_id,start_ms,end_ms,segment_text,original_text,is_edited)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,true) RETURNING segment_id''',
+            (row['transcript_id'],i,s.speaker_id,s.start_ms,s.end_ms,s.segment_text,original))['segment_id']
         previous=old_by_id.get(s.segment_id)
         source_segment_id=old_by_content.get(key) if s.segment_id is None else None
         if previous and key==(previous['start_ms'],previous['end_ms'],previous['segment_text']):

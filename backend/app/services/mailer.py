@@ -1,10 +1,15 @@
-"""Gmail SMTP transport for registration and password reset codes."""
+"""Gmail transport and delivery of committed, user-scoped notifications."""
+import logging
 import os
 import smtplib
 import ssl
 from email.message import EmailMessage
 
-SENDER = os.getenv("GMAIL_SENDER", "").strip()
+from ..core.access import visible_project_ids
+from ..core.db import connection, one
+
+log = logging.getLogger(__name__)
+SENDER = os.getenv("GMAIL_SENDER", "thanhamnhom4@gmail.com").strip()
 PASSWORD = "".join(os.getenv("GMAIL_APP_PASSWORD", "").split())
 
 
@@ -82,3 +87,43 @@ def send(recipient, subject, body, html=None):
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=12, context=ssl.create_default_context()) as smtp:
         smtp.login(SENDER, PASSWORD)
         smtp.send_message(message)
+
+
+def deliver_one():
+    with connection() as conn:
+        row = one(conn, """SELECT n.notification_id,n.created_at,n.title,n.project_id,
+                n.mail_attempts,u.user_id,u.email,u.is_active,n.mail_due
+            FROM notification n JOIN app_user u USING(user_id)
+            WHERE n.mail_due <= now()
+            ORDER BY n.mail_due LIMIT 1 FOR UPDATE OF n SKIP LOCKED""")
+        if not row:
+            return False
+        eligible = row["is_active"] and (not row["project_id"] or
+                    row["project_id"] in visible_project_ids(conn, row))
+        # Lease the item without holding a database transaction during SMTP.
+        conn.execute("""UPDATE notification SET mail_attempts=mail_attempts+1,
+            mail_due=CASE WHEN %s AND mail_attempts < 2 THEN now()+interval '2 minutes' END
+            WHERE notification_id=%s""", (eligible, row["notification_id"]))
+    if eligible:
+        try:
+            # Keep file names, meeting titles and project content inside the application.
+            send(row["email"], row["title"],
+                 row["title"] + ".\n\nĐăng nhập Thanh Âm và mở chuông thông báo để xem chi tiết.")
+        except Exception as exc:
+            log.warning("Notification delivery failed (%s)", type(exc).__name__)
+        else:
+            with connection() as conn:
+                conn.execute("""UPDATE notification SET mail_due=NULL
+                    WHERE notification_id=%s AND created_at=%s""",
+                    (row["notification_id"], row["created_at"]))
+    return True
+
+
+def dispatch(stop):
+    while not stop.is_set():
+        try:
+            if deliver_one():
+                continue
+        except Exception as exc:
+            log.warning("Notification queue unavailable (%s)", type(exc).__name__)
+        stop.wait(10)
