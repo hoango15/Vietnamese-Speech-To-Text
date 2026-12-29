@@ -29,6 +29,7 @@ async function mount(role: string, hasCompany = true, path = "/admin", ownsCompa
       return Response.json({ ...company, owner_user_id: body.owner_user_id });
     }
     if (path.startsWith("/api/companies?") || path === "/api/companies") return Response.json({ items: created ? [company] : [], total: created ? 1 : 0 });
+    if (path === "/api/companies/c1/members/m1/projects?page=1") return Response.json({ items: [{ project_id: "p1", project_title: "Phim mùa hè", project_status_code: "READY" }], total: 1 });
     if (path === "/api/companies/c1/members/m1" && method === "PATCH") blocked = !body.company_projects_enabled;
     if (path === "/api/companies/c1/members/m1" && method === "DELETE") { memberPresent = false; return Response.json({ ok: true }); }
     if (path === "/api/companies/c1/members" && method === "POST" && addFails) return Response.json({ detail: "Thành viên đã thuộc công ty khác" }, { status: 409 });
@@ -70,6 +71,11 @@ it("lets a company owner create their first company and refresh membership", asy
   expect(requests.find(r => r.method === "POST" && r.path === "/api/companies")?.body).toEqual({ company_name: "Công ty Sao Mai" });
   expect(host.textContent).toContain("Công ty Sao Mai");
   expect(requests.some(r => r.path === "/api/auth/me")).toBe(true);
+});
+it("opens the selected company member's projects", async () => {
+  await mount("COMPANY_OWNER");
+  await act(async () => button("Xem dự án").click());
+  expect(document.querySelector('dialog a[href="/projects/p1"]')?.textContent).toBe("Phim mùa hè");
 });
 it("blocks company participation without global account or role controls", async () => {
   const host = await mount("COMPANY_OWNER");

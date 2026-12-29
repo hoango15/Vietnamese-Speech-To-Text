@@ -4,7 +4,9 @@ import { Building2, Plus, Search, Users } from "lucide-react";
 import { api } from "../../shared/api/client";
 import { useAction } from "../../shared/hooks/useAction";
 import { useResource } from "../../shared/hooks/useResource";
-import type { Company, List, User } from "../../shared/types";
+import { Link } from "react-router-dom";
+import { Status } from "../../shared/ui/components";
+import type { Company, List, Project, User } from "../../shared/types";
 import { Empty, ErrorBox, Loading, Modal, PageTitle, Pagination } from "../../shared/ui/components";
 import { useAuth } from "../auth/AuthProvider";
 import { CompanyProjectsPanel } from "../admin/CompanyProjectsPanel";
@@ -76,17 +78,37 @@ export function CompaniesPage() {
   </div>;
 }
 
+function MemberProjects({ path, member, close }: { path: string; member: User; close: () => void }) {
+  const [page, setPage] = useState(1);
+  const projects = useResource<List<Pick<Project, "project_id" | "project_title" | "project_status_code">>>(
+    `${path}/${member.user_id}/projects?page=${page}`
+  );
+  return <Modal title={`Dự án của ${member.full_name}`} onClose={close}>
+    {projects.error ? <ErrorBox error={projects.error} retry={projects.reload} /> : projects.loading ? <Loading /> :
+      projects.data?.items.length ? <div className="stack">
+        {projects.data.items.map(project => <div className="section-heading" key={project.project_id}>
+          <Link className="text-link" to={`/projects/${project.project_id}`}>{project.project_title}</Link>
+          <Status code={project.project_status_code} />
+        </div>)}
+        <Pagination page={page} total={projects.data.total} onChange={setPage} />
+      </div> : <Empty title="Chưa tham gia dự án nào của công ty" description="Khi được thêm vào dự án, thành viên sẽ có tên trong danh sách của dự án đó." />}
+  </Modal>;
+}
+
 function CompanyMembers({ company, onChanged }: { company: Company; onChanged: () => void }) {
+  const [selectedMember, setSelectedMember] = useState<User | null>(null);
   const [q, setQ] = useState(""), [page, setPage] = useState(1), [adding, setAdding] = useState(false);
   const resource = useFilterList<List<User>>(`/companies/${company.company_id}/members?q=${encodeURIComponent(q)}&page=${page}`, [["company_projects_enabled","Tham gia dự án công ty",{true:"Cho phép",false:"Đã chặn"}]], () => setPage(1)), action = useAction();
   const path = `/companies/${company.company_id}/members`;
   function reload() { resource.reload(); onChanged(); }
   return <section className="company-members">
+    {selectedMember && <MemberProjects path={path} member={selectedMember} close={() => setSelectedMember(null)} />}
     <div className="section-heading"><div><h2><Users size={18} /> Thành viên công ty</h2><p>Chặn tham gia chỉ áp dụng cho dự án công ty; tài khoản và dự án cá nhân tiếp tục hoạt động.</p></div><button className="button secondary small" onClick={() => setAdding(true)}><Plus size={16} />Thêm thành viên</button></div>
     <div className="toolbar"><div className="search-field"><Search size={18} /><input aria-label="Tìm thành viên công ty" placeholder="Tìm tên hoặc email…" value={q} maxLength={200} onChange={e => { setQ(e.target.value); setPage(1); }} /></div></div>
     {resource.filters}
       {resource.error ? <ErrorBox error={resource.error} retry={resource.reload} /> : resource.loading ? <Loading /> : resource.data?.items.length ? <div className="card table-wrap"><table><thead><tr><th>Thành viên</th><th>Tham gia dự án công ty</th><th>Thao tác</th></tr></thead><tbody>
       {resource.data.items.map(member => <tr key={member.user_id}><td><strong>{member.full_name}</strong><small className="cell-small">{member.email}</small></td><td><span className={`status status-${member.company_projects_enabled === false ? "failed" : "ready"}`}><i />{member.company_projects_enabled === false ? "Đã chặn tham gia" : "Được tham gia"}</span></td><td><div className="row-actions">
+        <button className="button secondary small" onClick={() => setSelectedMember(member)}>Xem dự án</button>
         <button className="button secondary small" disabled={action.busy} onClick={() => action.run(async () => { await api.request(`${path}/${member.user_id}`, { method: "PATCH", body: { company_projects_enabled: member.company_projects_enabled === false } }); reload(); })}>{member.company_projects_enabled === false ? "Bỏ chặn" : "Chặn tham gia"}</button>
         <button className="button secondary small danger-text" disabled={action.busy} onClick={() => { if (confirm(`Gỡ ${member.full_name} khỏi công ty? Quyền tham gia các dự án công ty sẽ bị thu hồi.`)) action.run(async () => { await api.request(`${path}/${member.user_id}`, { method: "DELETE" }); reload(); }); }}>Gỡ khỏi công ty</button>
       </div></td></tr>)}
