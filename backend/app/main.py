@@ -1,4 +1,6 @@
 import logging
+import threading
+from .services import mailer
 import time
 from collections import defaultdict,deque
 from contextlib import asynccontextmanager
@@ -28,7 +30,13 @@ from .api.voice_profiles import router as voice_profile_router
 async def lifespan(app):
     if len(config.JWT_SECRET)<32:raise RuntimeError('JWT_SECRET phải có ít nhất 32 ký tự')
     config.STORAGE_ROOT.mkdir(parents=True,exist_ok=True)
-    yield
+    stop = threading.Event()
+    if mailer.configured():
+        threading.Thread(target=mailer.dispatch, args=(stop,), daemon=True).start()
+    try:
+        yield
+    finally:
+        stop.set()
 
 
 app=FastAPI(title='Thanh Âm API',version='1.0.0',lifespan=lifespan)
@@ -39,8 +47,9 @@ attempts=defaultdict(deque)
 
 @app.middleware('http')
 async def limits(request:Request,call_next):
-    if request.url.path in ('/api/auth/login','/api/auth/register','/api/auth/register/otp','/api/auth/forgot-password','/api/auth/reset-password'):
-        key=(request.client.host if request.client else 'unknown',request.url.path)
+    password_action = request.method == 'PATCH' and request.url.path.startswith('/api/users/') and request.url.path.endswith('/password')
+    if password_action or request.url.path in ('/api/auth/login','/api/auth/register','/api/auth/register/otp','/api/auth/forgot-password','/api/auth/reset-password'):
+        key=(request.client.host if request.client else 'unknown','password-change' if password_action else request.url.path)
         allowed=True
         try:
             import redis
@@ -110,4 +119,4 @@ def db_health():
 @app.get('/api/system/capabilities')
 def capabilities():
     from .services.processors import capabilities as processor_capabilities
-    return {**processor_capabilities(),'max_upload_bytes':config.MAX_UPLOAD_BYTES}
+    return {**processor_capabilities(),'max_upload_bytes':config.MAX_UPLOAD_BYTES,'billing_enabled':config.VNPAY_ENABLED}

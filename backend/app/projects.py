@@ -7,14 +7,17 @@ from .core.db import connection, one, all_rows, audit
 from .core.security import current_user, require_role, management_actor, owned_company_id
 from .core.access import project, pagination, visible_project_ids
 from .core.project_rules import ProjectScope, ProjectType, owner_roles, validate_source
+from .services.project_trash import purge_project
 
 router=APIRouter()
+ProjectLanguage = Literal['vi', 'en', 'fr', 'th', 'auto']
+PROJECT_TITLE_LIMIT = 299
 
 
 class ProjectBody(StrictBody):
-    project_title: str=Field(min_length=1,max_length=300)
+    project_title: str=Field(min_length=1,max_length=PROJECT_TITLE_LIMIT)
     project_description: str=Field(default='',max_length=10000)
-    language_code: Literal['vi','en','auto']='vi'
+    language_code: ProjectLanguage='vi'
     project_scope: ProjectScope|None=None
     project_type: ProjectType|None=None
     company_id: UUID|None=None
@@ -23,7 +26,7 @@ class ProjectBody(StrictBody):
 class ProjectPatch(StrictBody):
     project_title: str|None=Field(default=None,min_length=1,max_length=300)
     project_description: str|None=Field(default=None,max_length=10000)
-    language_code: Literal['vi','en','auto']|None=None
+    language_code: ProjectLanguage|None=None
     project_type: ProjectType|None=None
 
 
@@ -122,6 +125,9 @@ def update_project(conn,user,project_id,body):
     lock_project(conn,project_id)
     p=project(conn,user,project_id,manage=True)
     values=body.model_dump(exclude_none=True)
+    if body.project_title is not None and body.project_title != p['project_title']:
+        if len(body.project_title) > PROJECT_TITLE_LIMIT:
+            raise HTTPException(422,f'Tên quá dài. Tên dự án tối đa {PROJECT_TITLE_LIMIT} ký tự.')
     if 'project_type' in values and body.project_type!=p['project_type']:
         if active_project_job(conn,project_id):
             raise HTTPException(409,'Hãy đợi hoặc hủy tác vụ trước khi đổi loại dự án')
@@ -146,7 +152,9 @@ def check_project_deletion(conn,project_id):
 
 def soft_delete_project(conn,user,project_id):
     lock_project(conn,project_id)
-    project(conn,user,project_id,manage=True)
+    p=project(conn,user,project_id,manage=True)
+    if p['is_project_manager']:
+        raise HTTPException(403,'Người được giao quản lý không có quyền xóa dự án.')
     check_project_deletion(conn,project_id)
     conn.execute('UPDATE project SET deleted_at=now() WHERE project_id=%s',(project_id,))
     audit(conn,user['user_id'],'DELETE','project',project_id)
@@ -157,6 +165,18 @@ def soft_delete_project(conn,user,project_id):
 def restore(project_id:UUID,user=Depends(current_user)):
     with connection() as conn:
         return restore_project(conn,user,project_id)
+
+
+@router.delete('/projects/{project_id}/trash')
+def delete_from_trash(project_id: UUID, user=Depends(current_user)):
+    with connection() as conn:
+        lock_project(conn, project_id)
+        p = project(conn, user, project_id, manage=True, deleted=True)
+        if p['deleted_at'] is None:
+            raise HTTPException(409, 'Chỉ có thể xóa vĩnh viễn dự án trong thùng rác')
+        check_project_deletion(conn, project_id)
+        purge_project(conn, project_id, user['user_id'])
+    return {'ok': True}
 
 
 def check_project_restoration(conn,p):
@@ -176,7 +196,7 @@ def restore_project(conn,user,project_id):
 
 class MemberBody(StrictBody):
     email:str=Field(min_length=3,max_length=254)
-    permission:Literal['EDITOR','VIEWER']='EDITOR'
+    permission:Literal['EDITOR','VIEWER','PROJECT_MANAGER']='EDITOR'
 
 
 @router.get('/projects/{project_id}/members')
@@ -189,11 +209,31 @@ def members(project_id:UUID,user=Depends(current_user)):
         return {'items':rows,'total':len(rows)}
 
 
+def member_actor(conn,user):
+    # Project membership is authorized by project() below, never by a global manager role.
+    actor=one(conn,'SELECT * FROM app_user WHERE user_id=%s AND organization_id=%s AND is_active FOR SHARE',
+              (user['user_id'],user['organization_id']))
+    if not actor:raise HTTPException(403,'Tài khoản không còn hoạt động')
+    require_role(actor,'ADMIN','COMPANY_OWNER','MEMBER')
+    return actor
+
+
+def check_member_change(conn,actor,p,target_id):
+    if p['can_assign_manager']:
+        return
+    if one(conn,"SELECT 1 FROM project_member WHERE project_id=%s AND user_id=%s AND permission='PROJECT_MANAGER'",
+           (p['project_id'],target_id)):
+        raise HTTPException(403,'Bạn không có quyền thay đổi người quản lý dự án.')
+    if p['is_project_manager'] and not one(conn,"""SELECT 1 FROM app_user WHERE user_id=%s
+            AND company_id=%s AND user_role_code IN ('MEMBER','VIEWER')""",(target_id,p['company_id'])):
+        raise HTTPException(403,'Chỉ được quản lý thành viên trong dự án công ty này.')
+
+
 @router.post('/projects/{project_id}/members',status_code=201)
 def add_member(project_id:UUID,body:MemberBody,user=Depends(current_user)):
     with connection() as conn:
         conn.execute('SELECT pg_advisory_xact_lock(72363412)')
-        actor=management_actor(conn,user)
+        actor=member_actor(conn,user)
         p=project(conn,actor,project_id,manage=True)
         if not p['can_invite']:raise HTTPException(403,'Chỉ ADMIN được quản lý chia sẻ dự án cá nhân')
         target=one(conn,'SELECT * FROM app_user WHERE email=%s AND organization_id=%s AND is_active FOR SHARE',
@@ -204,12 +244,20 @@ def add_member(project_id:UUID,body:MemberBody,user=Depends(current_user)):
         # Lock users before the project, matching ownership transfers and avoiding lock cycles.
         conn.execute('SELECT project_id FROM project WHERE project_id=%s FOR UPDATE',(project_id,))
         p=project(conn,actor,project_id,manage=True)
+        if body.permission=='PROJECT_MANAGER':
+            if not p['can_assign_manager']:
+                raise HTTPException(403,'Bạn không có quyền giao quản lý dự án.')
+            if target['user_role_code']!='MEMBER':
+                raise HTTPException(400,'Chỉ có thể giao quản lý dự án cho tài khoản thành viên.')
+        check_member_change(conn,actor,p,target['user_id'])
         if target['user_id']==p['owner_user_id']:raise HTTPException(400,'Chủ dự án đã có toàn quyền quản lý')
         conn.execute('''INSERT INTO project_member(project_id,user_id,permission,added_by_user_id,personal_access_granted) VALUES (%s,%s,%s,%s,%s)
             ON CONFLICT(project_id,user_id) DO UPDATE SET permission=EXCLUDED.permission,
             added_by_user_id=EXCLUDED.added_by_user_id,personal_access_granted=EXCLUDED.personal_access_granted''',
             (project_id,target['user_id'],body.permission,actor['user_id'],p['project_scope']=='PERSONAL'))
-        conn.execute("INSERT INTO notification(user_id,project_id,title,body) VALUES (%s,%s,'Bạn được thêm vào dự án','Mở dự án để bắt đầu làm việc')",(target['user_id'],project_id))
+        title = 'Bạn được giao quản lý dự án' if body.permission=='PROJECT_MANAGER' else 'Quyền truy cập dự án đã được cập nhật'
+        conn.execute('INSERT INTO notification(user_id,project_id,title,body) VALUES (%s,%s,%s,%s)',
+                     (target['user_id'],project_id,title,p['project_title']))
         audit(conn,user['user_id'],'ADD_MEMBER','project',project_id,{'member_id':str(target['user_id']),'permission':body.permission})
         return {'user_id':target['user_id'],'email':target['email'],'full_name':target['full_name'],'permission':body.permission}
 
@@ -218,10 +266,11 @@ def add_member(project_id:UUID,body:MemberBody,user=Depends(current_user)):
 def remove_member(project_id:UUID,user_id:UUID,user=Depends(current_user)):
     with connection() as conn:
         conn.execute('SELECT pg_advisory_xact_lock(72363412)')
-        actor=management_actor(conn,user)
+        actor=member_actor(conn,user)
         conn.execute('SELECT project_id FROM project WHERE project_id=%s FOR UPDATE',(project_id,))
         p=project(conn,actor,project_id,manage=True)
         if not p['can_invite']:raise HTTPException(403,'Chỉ ADMIN được quản lý chia sẻ dự án cá nhân')
+        check_member_change(conn,actor,p,user_id)
         if user_id==p['owner_user_id']:raise HTTPException(400,'Không thể gỡ chủ dự án')
         conn.execute('DELETE FROM project_member WHERE project_id=%s AND user_id=%s',(project_id,user_id))
         audit(conn,user['user_id'],'REMOVE_MEMBER','project',project_id,{'member_id':str(user_id)})
@@ -261,14 +310,21 @@ def audit_actor(conn,user):
 def audit_source(conn,user,q='',entity='',action=''):
     company_id=owned_company_id(conn,user)
     is_admin=user['user_role_code']=='ADMIN'
-    source=''' FROM (SELECT a.*,u.full_name,
-        (%s OR a.user_id=%s OR COALESCE(a.company_id=%s,false)) AS can_delete
+    source=''' FROM (SELECT a.*,u.full_name,(%s OR a.user_id=%s OR COALESCE(a.company_id=%s,false)) AS can_delete
         FROM audit_log a JOIN app_user u ON u.user_id=a.user_id
-        WHERE u.organization_id=%s AND (%s OR (a.entity_name<>'project' AND a.user_id=%s)
-        OR (a.entity_name='project' AND a.entity_id=ANY(%s::text[])) OR a.company_id=%s)) scoped
-        WHERE (full_name ILIKE %s OR action_name ILIKE %s OR entity_id ILIKE %s OR entity_name ILIKE %s)'''
-    params=[is_admin,user['user_id'],company_id,user['organization_id'],is_admin,user['user_id'],
-            [str(pid) for pid in visible_project_ids(conn,user)],company_id,*(['%'+q[:200]+'%']*4)]
+        WHERE u.organization_id=%s'''
+    params=[is_admin,user['user_id'],company_id,user['organization_id']]
+    if not is_admin:
+        if company_id:
+            source+=""" AND a.entity_name='project' AND EXISTS (
+                SELECT 1 FROM project p WHERE p.project_id::text=a.entity_id
+                AND p.project_scope='TEAM' AND p.company_id=%s AND p.organization_id=%s)"""
+            params.extend([company_id,user['organization_id']])
+        else:
+            source+=' AND a.user_id=%s'
+            params.append(user['user_id'])
+    source+=''' ) scoped WHERE (full_name ILIKE %s OR action_name ILIKE %s OR entity_id ILIKE %s OR entity_name ILIKE %s)'''
+    params.extend(['%'+q[:200]+'%']*4)
     if entity:
         source+=' AND entity_name=%s';params.append(entity[:100])
     if action:
@@ -321,10 +377,9 @@ def clear_audit_logs(q:str='',entity:str='',action:str='',user=Depends(current_u
 def project_activities(project_id:UUID,user=Depends(current_user)):
     with connection() as conn:
         project(conn,user,project_id)
-        rows=all_rows(conn,'''SELECT a.*,u.full_name FROM audit_log a
-            LEFT JOIN app_user u ON u.user_id=a.user_id
-            WHERE a.entity_name='project' AND a.entity_id=%s
-            ORDER BY a.occurred_at DESC,a.audit_log_id DESC LIMIT 100''',(str(project_id),))
+        source,params=audit_source(conn,audit_actor(conn,user),entity='project')
+        rows=all_rows(conn,'SELECT *'+source+' AND entity_id=%s ORDER BY occurred_at DESC,audit_log_id DESC LIMIT 100',
+                      (*params,str(project_id)))
         return {'items':rows,'total':len(rows)}
 
 
@@ -337,7 +392,7 @@ def dashboard(user=Depends(current_user)):
             count(*) FILTER(WHERE p.project_status_code='PROCESSING') AS processing FROM project p
             WHERE p.deleted_at IS NULL AND p.project_id=ANY(%s::uuid[])''',(ids,))
         media=one(conn,'''SELECT COALESCE(sum(m.duration_ms),0) AS duration_ms,COALESCE(sum(m.file_size_bytes),0) AS storage_bytes
-            FROM media_file m JOIN project p ON p.project_id=m.project_id WHERE p.deleted_at IS NULL AND m.media_kind_code LIKE 'ORIGINAL_%%'
+            FROM media_file m JOIN project p ON p.project_id=m.project_id WHERE p.deleted_at IS NULL AND m.trashed_at IS NULL AND m.media_kind_code LIKE 'ORIGINAL_%%'
             AND p.project_id=ANY(%s::uuid[])''',(ids,))
         stats.update(media)
         return {'stats':stats,'projects':data['items'],'activities':activities(conn,user,8)}

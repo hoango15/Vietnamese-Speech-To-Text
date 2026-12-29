@@ -4,7 +4,9 @@ import logging
 import secrets
 from fastapi import BackgroundTasks
 from ..services import mailer
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from io import BytesIO
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from ..core import config
 from ..core.db import connection, one, audit
@@ -109,7 +111,7 @@ def register(body: VerifiedRegisterBody, request: Request):
                 WHERE organization_id=%s AND email=%s AND purpose='REGISTER'
                   AND consumed_at IS NULL AND expires_at>now() AND failed_attempts<5
                 RETURNING challenge_id,code_hash""", (config.ORGANIZATION_ID, email))
-            if challenge and challenge['code_hash'] and hmac.compare_digest(challenge['code_hash'], registration_digest(email, body.otp)):
+            if challenge and hmac.compare_digest(challenge['code_hash'], registration_digest(email, body.otp)):
                 user = one(conn, """INSERT INTO app_user(organization_id,email,full_name,password_hash,user_role_code)
                     VALUES (%s,%s,%s,%s,'MEMBER') RETURNING *""",
                     (config.ORGANIZATION_ID, email, body.full_name, hash_password(body.password)))
@@ -181,6 +183,43 @@ class ProfileBody(StrictBody):
 def profile(body: ProfileBody, user=Depends(current_user)):
     with connection() as conn:
         return public_user(one(conn, 'UPDATE app_user SET full_name=%s WHERE user_id=%s RETURNING *', (body.full_name, user['user_id'])), conn)
+
+
+@router.get('/users/me/avatar', responses={200: {'content': {'image/png': {}}}, 204: {'description': 'Chưa có ảnh đại diện'}})
+def get_avatar(user=Depends(current_user)):
+    with connection() as conn:
+        row = one(conn, 'SELECT image FROM user_avatar WHERE user_id=%s', (user['user_id'],))
+    headers = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
+    if row is None:
+        return Response(status_code=204, headers=headers)
+    return Response(row['image'], media_type='image/png', headers=headers)
+
+
+@router.put('/users/me/avatar', status_code=204)
+def update_avatar(file: UploadFile = File(...), user=Depends(current_user)):
+    limit = 5 * 1024 * 1024
+    raw = file.file.read(limit + 1)
+    if len(raw) > limit:
+        raise HTTPException(413, 'Ảnh đại diện phải có dung lượng tối đa 5 MB.')
+    try:
+        with Image.open(BytesIO(raw), formats=['JPEG', 'PNG', 'WEBP']) as original:
+            if original.width * original.height > 16_000_000:
+                raise HTTPException(422, 'Ảnh đại diện không được vượt quá 16 megapixel.')
+            image = ImageOps.exif_transpose(original)
+            image.thumbnail((256, 256))
+            # A fresh image strips EXIF and other metadata supplied by the upload.
+            thumbnail = Image.new('RGBA', image.size)
+            thumbnail.paste(image.convert('RGBA'))
+            output = BytesIO()
+            thumbnail.save(output, 'PNG', optimize=True)
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
+        raise HTTPException(422, 'Chọn ảnh JPEG, PNG hoặc WebP hợp lệ.') from None
+    with connection() as conn:
+        conn.execute('''INSERT INTO user_avatar (user_id, organization_id, image) VALUES (%s,%s,%s)
+                        ON CONFLICT (user_id) DO UPDATE SET image=EXCLUDED.image''',
+                     (user['user_id'], user['organization_id'], output.getvalue()))
+        audit(conn, user['user_id'], 'PROFILE_AVATAR_UPDATE', 'user', user['user_id'])
+    return Response(status_code=204)
 
 
 class PasswordBody(StrictBody):

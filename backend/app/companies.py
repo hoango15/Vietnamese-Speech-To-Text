@@ -104,6 +104,21 @@ def rename(company_id: UUID, body: CompanyName, user=Depends(current_user)):
         return company(conn, actor, company_id)
 
 
+@router.get('/{company_id}/members/{user_id}/projects')
+def member_projects(company_id: UUID, user_id: UUID, page: int = 1, user=Depends(current_user)):
+    limit, offset = pagination(page, 20)
+    with connection() as conn:
+        company(conn, user, company_id)
+        source = """ FROM project p JOIN project_member m ON m.project_id=p.project_id
+            JOIN app_user u ON u.user_id=m.user_id AND u.company_id=p.company_id
+            WHERE p.company_id=%s AND m.user_id=%s AND p.project_scope='TEAM'
+            AND p.deleted_at IS NULL AND u.user_role_code IN ('MEMBER','VIEWER')"""
+        params = (company_id, user_id)
+        rows = all_rows(conn, 'SELECT p.project_id,p.project_title,p.project_status_code' + source +
+                        ' ORDER BY p.project_title,p.project_id LIMIT %s OFFSET %s', (*params, limit, offset))
+        return {'items': rows, 'total': one(conn, 'SELECT count(*) AS n' + source, params)['n']}
+
+
 @router.get('/{company_id}/members')
 def members(company_id: UUID, q: str = '', page: int = 1, page_size: int = 20, active: bool | None = None, user=Depends(current_user)):
     limit, offset = pagination(page, page_size)

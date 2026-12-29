@@ -48,6 +48,7 @@ def project(conn, user, project_id, write=False, manage=False, deleted=False):
     delegated = permission == 'PROJECT_MANAGER' and actor['user_role_code'] == 'MEMBER' and not owner
     row['is_project_manager'] = delegated
     row['can_manage'] = admin or owner or delegated
+    row['can_assign_manager'] = admin or company_owner
     row['can_invite'] = admin or ((owner or delegated) and row['project_scope']=='TEAM')
     row['can_edit'] = actor['user_role_code'] != 'VIEWER' and (row['can_manage'] or permission == 'EDITOR')
     if (write and not row['can_edit']) or (manage and not row['can_manage']):

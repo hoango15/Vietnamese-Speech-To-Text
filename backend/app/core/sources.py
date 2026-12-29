@@ -4,7 +4,7 @@ from .db import one
 
 def source_id(conn, project_id, media_file_id=None):
     if media_file_id is not None:
-        row=one(conn,"SELECT media_file_id FROM media_file WHERE project_id=%s AND media_file_id=%s AND media_kind_code LIKE 'ORIGINAL_%%'",(project_id,media_file_id))
+        row=one(conn,"SELECT media_file_id FROM media_file WHERE project_id=%s AND trashed_at IS NULL AND media_file_id=%s AND media_kind_code LIKE 'ORIGINAL_%%'",(project_id,media_file_id))
         if not row:raise HTTPException(422,'Tệp nguồn không thuộc dự án')
     else:
         row=one(conn,'SELECT media_file_id FROM media_file WHERE project_id=%s AND is_current',(project_id,))
