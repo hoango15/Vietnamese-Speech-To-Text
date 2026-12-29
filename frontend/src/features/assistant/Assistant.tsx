@@ -4,6 +4,7 @@ import { api } from "../../shared/api/client";
 import { useResource } from "../../shared/hooks/useResource";
 import type { List, Project } from "../../shared/types";
 import { ErrorBox, Loading } from "../../shared/ui/components";
+import { useFilters } from "../../shared/ui/ListFilters";
 import { assistantError, CitationList, isAssistantAccessError, MessageCard } from "./MessageCard";
 import type { Capabilities, Conversation, ConversationDetail, Scope } from "./types";
 import { GuidePanel } from "./GuidePanel";
@@ -78,6 +79,7 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
   const guidesId = useId();
   const scope: Scope = projectId ? "PROJECT" : "SUPPORT";
   const scopeQuery = new URLSearchParams({ scope, ...(projectId ? { project_id: projectId } : {}) });
+  const view = useFilters([["title", "Tên hội thoại"], ["updated_at", "Cập nhật", "date"]]);
   const history = useConversationHistory(paths + "?order=created&" + scopeQuery.toString());
   const historyAccessLost = isAssistantAccessError(history.errorCause);
   const matchesScope = (item: Conversation) => item.scope === scope && (item.project_id ?? undefined) === projectId;
@@ -271,6 +273,7 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
     </div>
     {helpQuestion !== null && <div id={helpId}><GuideChat question={helpQuestion} admin={user?.user_role_code === "ADMIN"}
       ask={setHelpQuestion} onClose={onClose} /></div>}
+    {(view.filtering || conversations.length > 1) && view.filters}
     <div className="assistant-history">
       <label>
         <MessageCircle size={16} aria-hidden="true" />
@@ -278,7 +281,7 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
         <select title="Hội thoại mới tạo trước" value={id ?? ""} disabled={Boolean(busy) || !conversations.length} onChange={event => choose(event.target.value)}>
           {id && !conversations.some(item => item.conversation_id === id) && <option value={id}>{conversation?.title ?? "Hội thoại"}</option>}
           {!id && <option value="">Chưa có hội thoại</option>}
-          {conversations.map(item => <option key={item.conversation_id} value={item.conversation_id}>{item.title}</option>)}
+          {conversations.filter(item => item.conversation_id === id || view.matches(item)).map(item => <option key={item.conversation_id} value={item.conversation_id}>{item.title}</option>)}
         </select>
       </label>
       <button type="button" className="assistant-control" aria-label="Hội thoại mới" title="Hội thoại mới"
