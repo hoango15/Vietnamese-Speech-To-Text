@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import textwrap
 import warnings
+from collections import Counter
 from pathlib import Path
 from functools import lru_cache
 from typing import Callable
@@ -48,6 +49,38 @@ def _model_path() -> Path:
     return Path(os.getenv("WHISPER_MODEL_DIR", "/models")) / f"{model}.pt"
 
 
+def detect_speech(path: Path, on_audio_ready: Callable[[], None],
+                  check_canceled: Callable[[], None]) -> bool:
+    import webrtcvad
+
+    detector = webrtcvad.Vad(2)
+    sample_rate = 16000
+    frame_bytes = sample_rate * 30 // 1000 * 2
+    with tempfile.TemporaryDirectory(prefix="thanh-am-vad-") as directory:
+        pcm = Path(directory) / "source.pcm"
+        _run([_tool("ffmpeg"), "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+              "-i", str(_input_path(path)), "-vn", "-ac", "1", "-ar", str(sample_rate),
+              "-f", "s16le", str(pcm)], "FFmpeg", 3600)
+        on_audio_ready()
+        with pcm.open("rb") as audio:
+            for index, frame in enumerate(iter(lambda: audio.read(frame_bytes), b"")):
+                if index % 1000 == 0:
+                    check_canceled()
+                if detector.is_speech(frame.ljust(frame_bytes, b"\0"), sample_rate):
+                    return True
+    return False
+
+
+def finalize_transcript(result: dict) -> dict:
+    segments = []
+    for segment in result["segments"]:
+        text = segment["segment_text"].strip()
+        if text and 0 <= segment["start_ms"] < segment["end_ms"]:
+            segments.append({**segment, "segment_text": text})
+    segments.sort(key=lambda segment: segment["start_ms"])
+    return {**result, "segments": segments}
+
+
 def transcribe(path: Path, language: str = "vi", prompt: str = "", *,
                on_progress: Callable[[int, int], None] | None = None,
                check_canceled: Callable[[], None] | None = None) -> dict:
@@ -65,6 +98,19 @@ def transcribe(path: Path, language: str = "vi", prompt: str = "", *,
 def _whisper_model(model_path):
     import whisper
     return whisper.load_model(str(model_path))
+
+
+def _check_thai_transcript(segments: list[dict]) -> None:
+    texts = [segment["segment_text"].strip() for segment in segments if segment["segment_text"].strip()]
+    foreign = [text for text in texts if not re.search(r"[\u0e01-\u0e5b]", text)
+               and re.search(r"[a-z]{2,}", text, re.I)]
+    phrases = Counter(" ".join(re.findall(r"[a-z]+", text.casefold())) for text in foreign)
+    repeated = max(phrases.values(), default=0)
+    if (repeated >= 5 and repeated * 5 >= len(texts)) or (len(foreign) >= 8 and len(foreign) * 10 >= len(texts) * 9):
+        raise RuntimeError(
+            "Whisper nhận diện tiếng Thái nhưng tạo quá nhiều đoạn chữ Latin hoặc lặp sai. "
+            "Hãy thử đoạn có lời thoại rõ hoặc dùng model Whisper chính xác hơn."
+        )
 
 
 def transcribe_local(path: Path, language: str = "vi", prompt: str = "", *,
@@ -97,7 +143,8 @@ def transcribe_local(path: Path, language: str = "vi", prompt: str = "", *,
         model = _whisper_model(model_path)
         result = model.transcribe(audio, language=None if language == "auto" else language,
                                   initial_prompt=prompt or None, word_timestamps=not preview, fp16=False,
-                                  **({"temperature": 0.0, "condition_on_previous_text": False} if preview else {}))
+                                  condition_on_previous_text=False,
+                                  **({"temperature": 0.0} if preview else {"hallucination_silence_threshold": 2.0}))
     except Exception as exc:
         raise RuntimeError("Whisper không nhận dạng được âm thanh. Kiểm tra model, ngôn ngữ và bộ nhớ worker.") from exc
     segments = []
@@ -112,10 +159,13 @@ def transcribe_local(path: Path, language: str = "vi", prompt: str = "", *,
         segments.append({"start_ms": round(segment["start"] * 1000),
                          "end_ms": round(segment["end"] * 1000),
                          "segment_text": segment["text"].strip(), "words": words})
+    detected_language = result.get("language") or language
+    if not preview and detected_language == "th":
+        _check_thai_transcript(segments)
     if on_progress:
         on_progress(duration_ms, duration_ms)
     return {"segments": segments, "duration_ms": duration_ms,
-            "language_code": result.get("language") or language}
+            "language_code": detected_language}
 
 
 def _tesseract_languages(executable: str) -> set[str]:
@@ -158,7 +208,8 @@ def fix_spelling(text: str) -> str:
 
 
 def capabilities() -> dict:
-    from . import colab
+    from . import colab, paid_asr
+    ffmpeg = bool(shutil.which("ffmpeg"))
     model = os.getenv("WHISPER_MODEL", "base")
     try:
         installed = os.getenv('ASR_RUNS_IN_WORKER','false').lower() == 'true' or importlib.util.find_spec('whisper')
@@ -178,7 +229,8 @@ def capabilities() -> dict:
         ocr = False
     from . import diarization
     text_ready = colab.configured('TEXT_PROVIDER')
-    return {"asr": asr, "ocr": ocr, "diarization": bool(asr and diarization.available()), "llm": text_ready,
+    return {"asr": asr, "ocr": ocr, "diarization": bool(ffmpeg and diarization.available()), "llm": text_ready,
+            "asr_options": {"colab": ffmpeg and colab.asr_endpoint_configured(), "deepgram": ffmpeg and paid_asr.ready()},
             "asr_model": model, "asr_provider": asr_provider, "text_provider": text_provider,
             "grammar": text_provider == 'local' or text_ready}
 
@@ -188,7 +240,7 @@ def minutes_model() -> str:
     return 'colab' if colab.provider('TEXT_PROVIDER') == 'colab' else 'local-extractive'
 
 
-MINUTES_EXTRACTOR_VERSION = 2
+MINUTES_EXTRACTOR_VERSION = 5
 
 
 def extract_minutes(segments: list[dict]) -> dict:
@@ -215,29 +267,100 @@ def _speaker_text(segment: dict, speakers: list | None, labels: bool) -> str:
     return text
 
 
+READING_CPS = 17
+MAX_PAUSE_MS = 700
+
+
+def _caption_chunks(text: str, width: int) -> list[str]:
+    """Balance adjacent lines, keeping whole words and at most two lines per cue."""
+    lines = textwrap.wrap(text, width=width, break_long_words=True, break_on_hyphens=False)
+    if len(lines) <= 1:
+        return lines
+    # Move words into a short tail without adding another screen or splitting a word.
+    for _ in range(2):
+        for i in range(len(lines)-1, 0, -1):
+            left, right = lines[i-1], lines[i]
+            while ' ' in left:
+                head, word = left.rsplit(' ', 1)
+                candidate = word + ' ' + right
+                if len(candidate) > width or abs(len(head)-len(candidate)) >= abs(len(left)-len(right)):
+                    break
+                left, right = head, candidate
+            lines[i-1], lines[i] = left, right
+    # With an odd line count, put the longest eligible line on its own
+    # instead of flashing a short final word on a separate screen.
+    single = max(range(0,len(lines),2), key=lambda i:len(lines[i])) if len(lines)%2 else -1
+    chunks = []
+    i = 0
+    while i < len(lines):
+        size = 1 if i == single else 2
+        chunks.append('\n'.join(lines[i:i+size]))
+        i += size
+    return chunks
+
+
+def _caption_intervals(chunks, start, end):
+    """Use absolute anchors, reserving a minimum display time when space permits."""
+    duration = end - start
+    if duration < len(chunks):
+        raise ValueError("Đoạn quá ngắn để chia phụ đề. Tăng thời lượng hoặc giảm nội dung.")
+    weights = [len(chunk) for chunk in chunks]
+    total = sum(weights)
+    minimum = min(800, duration // (2 * len(chunks)))
+    cursor, consumed = start, 0
+    for i, (chunk, weight) in enumerate(zip(chunks, weights)):
+        consumed += weight
+        boundary = start + duration * consumed // total
+        remaining = len(chunks)-i-1
+        boundary = min(end - remaining * max(1,minimum), max(cursor + max(1,minimum), boundary))
+        yield cursor, boundary, chunk
+        cursor = boundary
+
+
 def _subtitles(kind: str, segments: list | None, speakers: list | None, width: int, labels: bool) -> str:
     if not segments:
-        raise ValueError("Phụ đề cần transcript có timestamp; không thể xuất từ OCR.")
+        raise ValueError("Bản ghi chưa có đoạn lời thoại có mốc thời gian để xuất phụ đề.")
     if type(width) is not int or not 10 <= width <= 120:
         raise ValueError("Số ký tự mỗi dòng phải từ 10 đến 120.")
-    cues = []
-    previous_end = 0
-    separator = "," if kind == "SRT" else "."
+    timed_text = []
     for segment in segments:
         start, end = segment.get("start_ms"), segment.get("end_ms")
-        if type(start) is not int or type(end) is not int or start < previous_end or end <= start:
-            raise ValueError("Timestamp phụ đề phải tăng, không âm và không chồng lấn.")
-        previous_end = end
-        lines = textwrap.wrap(" ".join(_speaker_text(segment, speakers, labels).split()), width=width,
-                              break_long_words=True, break_on_hyphens=False)
-        if not lines:
-            continue
-        chunks = ["\n".join(lines[index:index + 2]) for index in range(0, len(lines), 2)]
-        if end - start < len(chunks):
-            raise ValueError("Đoạn quá ngắn để chia phụ đề. Tăng thời lượng hoặc giảm nội dung.")
-        for index, chunk in enumerate(chunks):
-            cue_start = start + (end - start) * index // len(chunks)
-            cue_end = start + (end - start) * (index + 1) // len(chunks)
+        if type(start) is not int or type(end) is not int or start < 0 or end <= start:
+            raise ValueError("Timestamp phụ đề không được âm và thời điểm kết thúc phải sau thời điểm bắt đầu.")
+        text = " ".join(_speaker_text(segment, speakers, labels).split())
+        original = " ".join((segment.get("original_text") or "").split())
+        if text and original:
+            text = original + "\n" + text
+        if text:
+            timed_text.append((start, end, text))
+
+    # Concurrent speech can produce intersecting intervals. Put those lines in
+    # one time range so every line survives and the exported cues never overlap.
+    groups: list[tuple[int, int, list[str]]] = []
+    for start, end, text in sorted(timed_text, key=lambda item: item[0]):
+        if groups and start < groups[-1][1]:
+            group_start, group_end, texts = groups[-1]
+            texts.append(text)
+            groups[-1] = (group_start, max(group_end, end), texts)
+        else:
+            groups.append((start, end, [text]))
+
+    cues = []
+    separator = "," if kind == "SRT" else "."
+    for group_index, (start, end, texts) in enumerate(groups):
+        text = " ".join(texts)
+        if any("\n" in pair for pair in texts):
+            # Keep both languages in the same timed cue, including overlapping speakers.
+            chunks = ["\n".join(line for pair in texts for part in pair.splitlines()
+                                for line in textwrap.wrap(part, width=width, break_on_hyphens=False))]
+        else:
+            chunks = _caption_chunks(text, width)
+        if group_index + 1 < len(groups):
+            next_start = groups[group_index+1][0]
+            needed = (len(text)*1000 + READING_CPS-1) // READING_CPS
+            # Only borrow trailing silence. Never shift the next speaker or extend past the final anchor.
+            end += min(MAX_PAUSE_MS, next_start-end, max(0, needed-(end-start)))
+        for cue_start, cue_end, chunk in _caption_intervals(chunks, start, end):
             cues.append(f"{len(cues) + 1}\n{_timestamp(cue_start, separator)} --> "
                         f"{_timestamp(cue_end, separator)}\n{escape(chunk)}")
     if not cues:
@@ -274,9 +397,18 @@ def render_export(kind: str, title: str, text: str = "", segments: list | None =
         except ImportError as exc:
             raise RuntimeError("Thiếu python-docx. Cài phụ thuộc worker theo README để xuất DOCX.") from exc
         document = Document()
-        document.add_heading(title, 0)
-        for line in text.splitlines():
-            document.add_paragraph(line)
+        if title:
+            document.add_heading(title, 0)
+        if segments and any(s.get("original_text") for s in segments):
+            for segment in segments:
+                if segment.get("original_text"):
+                    source = document.add_paragraph()
+                    source.paragraph_format.keep_with_next = True
+                    source.add_run(segment["original_text"]).italic = True
+                document.add_paragraph(_speaker_text(segment, speakers, includes_speaker_label))
+        else:
+            for line in text.splitlines():
+                document.add_paragraph(line)
         document.save(buffer)
         return buffer.getvalue(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"
     if kind == "PDF":

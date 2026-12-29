@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import os
 import subprocess
 from uuid import UUID,uuid4
 from celery import Celery
@@ -10,6 +11,7 @@ from fastapi import HTTPException
 from psycopg import Error as DatabaseError
 from .core import config
 from .services import processors
+from .services.translation import TARGET_LANGUAGES, translate_ocr
 from .core.access import project
 from .core.db import connection,one,all_rows
 from .api.jobs import event
@@ -17,6 +19,7 @@ from .core.sources import project_status
 
 celery=Celery('thanh_am',broker=config.REDIS_URL)
 celery.conf.update(task_serializer='json',accept_content=['json'],task_acks_late=True,task_reject_on_worker_lost=True,
+                   worker_concurrency=max(1,int(os.getenv('WORKER_CONCURRENCY','2'))),
                    worker_prefetch_multiplier=1,task_publish_retry=False,broker_connection_timeout=2,
                    broker_transport_options={'socket_connect_timeout':2,'socket_timeout':2,'visibility_timeout':14400},
                    task_time_limit=10800,task_soft_time_limit=10500,task_ignore_result=True)
@@ -77,9 +80,6 @@ def requester_project(conn,job):
 def asr_progress(jid,processed_ms,total_ms):
     with connection() as conn:
         if not active(conn,jid):return False
-        if processed_ms==0:
-            conn.execute("UPDATE job_stage SET stage_status_code='SUCCEEDED',finished_at=now() WHERE job_id=%s AND job_stage_type_code='EXTRACT_AUDIO'",(jid,))
-            event(conn,jid,'STAGE',{'stage':'EXTRACT_AUDIO','status':'SUCCEEDED'})
         row=one(conn,'''UPDATE processing_job SET progress_percent=LEAST(99,(
             SELECT COALESCE(SUM(CASE
                 WHEN s.stage_status_code IN ('SUCCEEDED','SKIPPED') THEN t.progress_weight
@@ -104,18 +104,38 @@ def check_asr_canceled(jid):
             raise JobCanceled('Tác vụ đã dừng.')
 
 
-def recognition(jid,job,media,p):
+def has_timed_speech(result):
+    return any(s['segment_text'].strip() and 0 <= s['start_ms'] < s['end_ms']
+               for s in result['segments'])
+
+
+def recognition(jid,job,media,p,*,requires_timed_speech=False):
     cache=config.storage_path(f'jobs/{jid}/recognition.json')
+    target=p['language_code']
+    automatic=job['job_kind']=='TRANSCRIBE' and target in ('vi','en','auto')
+    terms=[]
+    if job['job_kind']=='TRANSCRIBE' and job['glossary_id']:
+        from .services.glossaries import visible_glossary
+        with connection() as conn:
+            requester=one(conn,'SELECT * FROM app_user WHERE user_id=%s AND is_active',(job['requested_by_user_id'],))
+            if not requester:
+                raise RuntimeError('Người yêu cầu không còn quyền sử dụng từ điển.')
+            visible_glossary(conn,requester,job['glossary_id'])
+            terms=all_rows(conn,'SELECT term_text FROM glossary_term WHERE glossary_id=%s ORDER BY term_text',(job['glossary_id'],))
     if cache.exists():
-        try:return json.loads(cache.read_text(encoding='utf-8'))
+        try:
+            saved = json.loads(cache.read_text(encoding='utf-8'))
+            if (not automatic or saved.get('_asr_input_language')=='auto') and (
+                    not requires_timed_speech or has_timed_speech(saved)):
+                return saved
         except (ValueError,OSError):pass
+        if automatic or requires_timed_speech:
+            cache.with_name('diarization.json').unlink(missing_ok=True)
     stage(jid,'ASR','RUNNING')
     if job['job_kind']=='OCR':result={'text':processors.ocr_image(config.storage_path(media['storage_key']))}
     else:
-        with connection() as conn:
-            terms=all_rows(conn,'SELECT term_text FROM glossary_term WHERE glossary_id=%s ORDER BY term_text',(job['glossary_id'],)) if job['glossary_id'] else []
         path=config.storage_path(media['storage_key'])
-        language=p['language_code']
+        language='auto' if automatic else target
         prompt=', '.join(t['term_text'] for t in terms)[:5000]
         progress=lambda done,total:report_asr_progress(jid,done,total)
         from .services import colab, paid_asr
@@ -126,6 +146,7 @@ def recognition(jid,job,media,p):
         else:
             result=processors.transcribe(path,language,prompt,on_progress=progress,
                                          check_canceled=lambda:check_asr_canceled(jid))
+        result['_asr_input_language']=language
     cache.parent.mkdir(parents=True,exist_ok=True)
     temp=cache.with_suffix('.tmp');temp.write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8');temp.replace(cache)
     with connection() as conn:
@@ -147,9 +168,21 @@ def recoverable_diarization_error(error):
     return True
 
 
+def finish_diarization(jid, output, expected_speaker_count=None):
+    count = len(output.get('speakers') or [])
+    if not count:
+        stage(jid,'DIARIZE','SKIPPED','Không tìm được đoạn giọng nói đủ rõ để gán nhãn người nói.')
+        return
+    warning = None
+    if expected_speaker_count and count < expected_speaker_count:
+        warning = f'Chỉ gán được {count}/{expected_speaker_count} người nói vào bản ghi.'
+    stage(jid,'DIARIZE','SUCCEEDED',warning)
+
+
 def diarization_result(jid,job,media,result):
     from .services import diarization
     cache=config.storage_path(f'jobs/{jid}/diarization.json')
+    expected_speaker_count=job.get('expected_speaker_count')
     stage(jid,'DIARIZE','RUNNING')
     if cache.exists():
         try:
@@ -161,20 +194,21 @@ def diarization_result(jid,job,media,result):
                     needs_embeddings = bool(one(conn, """SELECT 1 FROM voice_profile
                         WHERE project_id=%s AND enabled AND status='READY' LIMIT 1""", (job['project_id'],)))
             if not needs_embeddings:
-                stage(jid,'DIARIZE','SUCCEEDED')
+                finish_diarization(jid,output,expected_speaker_count)
                 return output
         except (ValueError,OSError):pass
     path=config.storage_path(media['storage_key'])
     try:
-        output=diarization.diarize(path,result,job.get('expected_speaker_count'))
+        output=diarization.diarize(path,result,expected_speaker_count)
     except (ValueError,RuntimeError,ImportError) as exc:
         if not recoverable_diarization_error(exc):raise
-        logging.getLogger(__name__).warning('Speaker model unavailable for job %s (%s)',jid,type(exc).__name__)
-        stage(jid,'DIARIZE','SKIPPED','Không phân biệt được người nói. Bản ghi và biên bản vẫn được tạo; hãy kiểm tra người tham gia.')
+        logging.getLogger(__name__).warning('Speaker diarization failed for job %s',jid,exc_info=True)
+        reason = str(exc) if isinstance(exc, diarization.SpeakerClusteringError) else 'Không thể chạy phân tách người nói trên worker.'
+        stage(jid,'DIARIZE','SKIPPED',reason)
         return {**result,'segments':[{**s,'speaker_label':None} for s in result['segments']],'speakers':[]}
     cache.parent.mkdir(parents=True,exist_ok=True)
     temp=cache.with_suffix('.tmp');temp.write_text(json.dumps(output,ensure_ascii=False),encoding='utf-8');temp.replace(cache)
-    stage(jid,'DIARIZE','SUCCEEDED')
+    finish_diarization(jid,output,expected_speaker_count)
     return output
 
 
@@ -200,16 +234,21 @@ def minutes_result(jid,result):
 
 def persist_result(conn,jid,job,media,p,result):
     pid=job['project_id']
-    conn.execute('SELECT project_id FROM project WHERE project_id=%s FOR UPDATE',(pid,))
     if job['job_kind']=='OCR':
         conn.execute('UPDATE ocr_document SET is_current=false WHERE project_id=%s AND media_file_id=%s AND is_current',(pid,media['media_file_id']))
-        document=one(conn,'INSERT INTO ocr_document(project_id,media_file_id,document_text) VALUES (%s,%s,%s) RETURNING ocr_document_id',(pid,media['media_file_id'],result['text']))
+        document=one(conn,'''INSERT INTO ocr_document(project_id,media_file_id,document_text,language_code)
+            VALUES (%s,%s,%s,%s) RETURNING ocr_document_id''',
+            (pid,media['media_file_id'],result['text'],result.get('language_code') or 'vie+eng'))
         event(conn,jid,'RESULT',{'ocr_document_id':str(document['ocr_document_id'])})
         return
     version=one(conn,'SELECT COALESCE(max(version_no),0)+1 AS n FROM transcript WHERE project_id=%s',(pid,))['n']
     conn.execute('UPDATE transcript SET is_current=false WHERE project_id=%s AND media_file_id=%s AND is_current',(pid,media['media_file_id']))
-    tid=one(conn,'''INSERT INTO transcript(project_id,job_id,media_file_id,version_no,transcript_source_code,asr_model_name,created_by_user_id)
-        VALUES (%s,%s,%s,%s,'ASR',%s,%s) RETURNING transcript_id''',(pid,jid,media['media_file_id'],version,job['asr_model_name'],job['requested_by_user_id']))['transcript_id']
+    language = result.get('language_code')
+    language_code = language.strip().lower() if isinstance(language, str) else ''
+    tid=one(conn,'''INSERT INTO transcript(project_id,job_id,media_file_id,version_no,transcript_source_code,asr_model_name,created_by_user_id,language_code)
+        VALUES (%s,%s,%s,%s,'ASR',%s,%s,%s) RETURNING transcript_id''',
+        (pid,jid,media['media_file_id'],version,job['asr_model_name'],job['requested_by_user_id'],
+         language_code if language_code != 'auto' and 0 < len(language_code) <= 32 else None))['transcript_id']
     speakers={}
     for speaker in result.get('speakers',[]):
         label=speaker['speaker_label']
@@ -227,8 +266,8 @@ def persist_result(conn,jid,job,media,p,result):
         speakers[label]=row['speaker_id']
     for i,s in enumerate(result['segments'],1):
         if not s['segment_text'].strip() or s['end_ms']<=s['start_ms']:continue
-        sid=one(conn,'''INSERT INTO transcript_segment(transcript_id,segment_no,start_ms,end_ms,segment_text,speaker_id)
-            VALUES (%s,%s,%s,%s,%s,%s) RETURNING segment_id''',(tid,i,s['start_ms'],s['end_ms'],s['segment_text'],speakers.get(s.get('speaker_label'))))['segment_id']
+        sid=one(conn,'''INSERT INTO transcript_segment(transcript_id,segment_no,start_ms,end_ms,segment_text,original_text,speaker_id)
+            VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING segment_id''',(tid,i,s['start_ms'],s['end_ms'],s['segment_text'],s.get('original_text'),speakers.get(s.get('speaker_label'))))['segment_id']
         for wi,w in enumerate(s.get('words',[]),1):
             start=max(s['start_ms'],w['start_ms']);end=min(s['end_ms'],max(start,w['end_ms']))
             if end<start:continue
@@ -289,7 +328,11 @@ def process_job(job_id):
             with connection() as conn:
                 if not active(conn,jid):return
                 p=requester_project(conn,job)
-            for code in ('VAD','POSTPROCESS'):stage(jid,code,'SKIPPED')
+            transcribing = job['job_kind']=='TRANSCRIBE'
+            translate_image = job['job_kind']=='OCR' and p['language_code'] in TARGET_LANGUAGES
+            postprocessing = transcribing or translate_image or (job['job_kind']=='OCR' and bool(requested))
+            if not transcribing:stage(jid,'VAD','SKIPPED')
+            if not postprocessing:stage(jid,'POSTPROCESS','SKIPPED')
             if not job.get('is_diarization_requested') or job['job_kind']!='TRANSCRIBE':stage(jid,'DIARIZE','SKIPPED')
             if job['job_kind']=='BURN_IN':
                 stage(jid,'EXTRACT_AUDIO','SKIPPED');stage(jid,'ALIGN','SKIPPED');stage(jid,'MINUTES','SKIPPED')
@@ -297,13 +340,29 @@ def process_job(job_id):
             else:
                 stage(jid,'EXTRACT_AUDIO','RUNNING' if job['job_kind']=='TRANSCRIBE' else 'SKIPPED')
                 if not job['is_minutes_requested']:stage(jid,'MINUTES','SKIPPED')
-                result=recognition(jid,job,media,p)
+                if transcribing:
+                    def audio_ready():
+                        check_asr_canceled(jid)
+                        stage(jid,'EXTRACT_AUDIO','SUCCEEDED')
+                        stage(jid,'VAD','RUNNING')
+                    has_speech = processors.detect_speech(config.storage_path(media['storage_key']),
+                                                         audio_ready, lambda:check_asr_canceled(jid))
+                    stage(jid,'VAD','SUCCEEDED',None if has_speech else
+                          'Không phát hiện đoạn giọng nói rõ. Tác vụ vẫn thử nhận dạng âm thanh gốc.')
+                    check_asr_canceled(jid)
+                requires_timed_speech = transcribing and any(kind in ('SRT','VTT') for kind in requested)
+                result=recognition(jid,job,media,p,requires_timed_speech=requires_timed_speech)
                 with connection() as conn:
                     if not active(conn,jid):return
                     requester_project(conn,job)
+                if job['job_kind']=='TRANSCRIBE':
+                    if requires_timed_speech and not has_timed_speech(result):
+                        message = 'Không nhận dạng được đoạn lời thoại có mốc thời gian để xuất phụ đề.'
+                        config.storage_path(f'jobs/{jid}/recognition.json').unlink(missing_ok=True)
+                        stage(jid,'ASR','FAILED',message)
+                        raise ValueError(message)
                 stage(jid,'ASR','SUCCEEDED')
                 if job['job_kind']=='TRANSCRIBE':
-                    stage(jid,'EXTRACT_AUDIO','SUCCEEDED')
                     stage(jid,'ALIGN','SUCCEEDED' if result['segments'] and all(s.get('words') for s in result['segments']) else 'SKIPPED')
                 else:stage(jid,'ALIGN','SKIPPED')
                 if job.get('is_diarization_requested') and job['job_kind']=='TRANSCRIBE':
@@ -311,13 +370,21 @@ def process_job(job_id):
                     with connection() as conn:
                         if not active(conn,jid):return
                         requester_project(conn,job)
+                if postprocessing:stage(jid,'POSTPROCESS','RUNNING')
+                if transcribing:
+                    from .services.translation import translate_transcript
+                    result=translate_transcript(processors.finalize_transcript(result),p['language_code'],
+                                                lambda:check_asr_canceled(jid))
+                elif translate_image:
+                    result=translate_ocr(result,p['language_code'],lambda:check_asr_canceled(jid))
                 if job['is_minutes_requested']:
                     stage(jid,'MINUTES','RUNNING')
                     result={**result,'minutes':minutes_result(jid,result)}
-                if requested:stage(jid,'POSTPROCESS','RUNNING')
             with connection() as conn:
-                if not active(conn,jid):return
                 p=requester_project(conn,job)
+                # Serialize result and status writes per project without locking during inference.
+                conn.execute('SELECT project_id FROM project WHERE project_id=%s FOR UPDATE',(job['project_id'],))
+                if not active(conn,jid):return
                 if job['job_kind']=='BURN_IN':
                     settings=options['event_payload'] if options else {}
                     exported=one(conn,'''INSERT INTO export_file(project_id,media_file_id,transcript_id,export_kind_code,storage_key,file_name,file_size_bytes,source,created_by_user_id,includes_speaker_label)
@@ -333,15 +400,22 @@ def process_job(job_id):
                         for kind in requested:
                             persist_export(conn,p,job['requested_by_user_id'],ExportBody(kind=kind,media_file_id=job['media_file_id'],
                                 source='ocr' if job['job_kind']=='OCR' else 'transcript'),unpublished)
-                        conn.execute("UPDATE job_stage SET stage_status_code='SUCCEEDED',finished_at=now() WHERE job_id=%s AND job_stage_type_code='POSTPROCESS'",(jid,))
+                    if postprocessing:
+                        untranslated = result.get('_untranslated_segments', [])
+                        warning = None
+                        if untranslated:
+                            positions = ', '.join(map(str, untranslated[:12]))
+                            if len(untranslated) > 12:
+                                positions += ', …'
+                            warning = f'Mô hình không dịch được {len(untranslated)} đoạn. Đã giữ lời gốc ở các đoạn {positions}.'
+                        conn.execute("UPDATE job_stage SET stage_status_code='SUCCEEDED',finished_at=now(),error_message=%s WHERE job_id=%s AND job_stage_type_code='POSTPROCESS'",(warning,jid))
+                        event(conn,jid,'STAGE',{'stage':'POSTPROCESS','status':'SUCCEEDED',**({'warning':warning} if warning else {})})
                 conn.execute("UPDATE job_stage SET stage_status_code='SUCCEEDED',finished_at=now() WHERE job_id=%s AND job_stage_type_code='ASR'",(jid,))
                 if job['is_minutes_requested']:
                     conn.execute("UPDATE job_stage SET stage_status_code='SUCCEEDED',finished_at=now() WHERE job_id=%s AND job_stage_type_code='MINUTES'",(jid,))
                 conn.execute("UPDATE processing_job SET job_status_code='SUCCEEDED',finished_at=GREATEST(now(),started_at) WHERE job_id=%s",(jid,))
                 project_status(conn,job['project_id'],'READY')
                 event(conn,jid,'SUCCEEDED',{'progress_percent':100})
-                conn.execute("INSERT INTO notification(user_id,project_id,title,body) VALUES (%s,%s,'Kết quả đã sẵn sàng',%s)",
-                             (job['requested_by_user_id'],job['project_id'],p['project_title']))
             committed=True
         except JobCanceled:
             pass
@@ -349,6 +423,7 @@ def process_job(job_id):
             logging.getLogger(__name__).error('Processing failed for job %s (%s)',jid,type(exc).__name__)
             message=str(exc)[:1000] if isinstance(exc,(ValueError,RuntimeError)) else 'Worker xử lý thất bại. Kiểm tra nhật ký máy chủ và chạy lại.'
             with connection() as conn:
+                conn.execute('SELECT p.project_id FROM project p JOIN processing_job j USING(project_id) WHERE j.job_id=%s FOR UPDATE OF p',(jid,))
                 row=one(conn,'SELECT * FROM processing_job WHERE job_id=%s FOR UPDATE',(jid,))
                 if row and row['job_status_code']=='RUNNING':
                     conn.execute("UPDATE processing_job SET job_status_code='FAILED',finished_at=GREATEST(now(),started_at),error_message=%s WHERE job_id=%s",(message,jid))
