@@ -26,7 +26,7 @@ it("shows unsupported browsers without requesting microphone", async () => {
   const browser = browserRecording(); vi.stubGlobal("SpeechRecognition", undefined);
   const { host } = await mount();
   expect(button(host, "Bắt đầu thu").disabled).toBe(true);
-  expect(host.textContent).toContain("Chrome/Edge");
+  expect(host.textContent).toContain("trình duyệt hỗ trợ thu âm");
   expect(browser.microphone).not.toHaveBeenCalled();
 });
 it("renders live text then prepares the actual recorded file for the existing upload", async () => {

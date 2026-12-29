@@ -619,6 +619,7 @@ async function mountProcessingUpload(path = '/projects/p1?tab=content&media=m1&j
     if (url === '/api/uploads/u-upload') { if (options.method === 'PATCH') offset += (options.body as Blob).size; return Response.json({ upload_id: 'u-upload', uploaded_size_bytes: offset, expected_size_bytes: size, upload_status_code: 'UPLOADING' }); }
     if (url.endsWith('/complete')) { uploaded = true; return Response.json({ ...media, media_file_id: 'm2', file_name: 'new.wav', file_size_bytes: size }); }
     if (url === '/api/projects/p1/media') return Response.json({ items: uploaded ? [{ ...media, is_current: false }, { ...media, media_file_id: 'm2', file_name: 'new.wav' }] : [media], total: uploaded ? 2 : 1 });
+    if (url === '/api/projects/p1/live-captions') return Response.json({ text: 'Chữ cần giữ' });
     if (url === '/api/projects/p1/jobs' && options.method === 'POST' || url === '/api/jobs/j-upload') return Response.json(job);
     return Response.json({ items: [], total: 0 });
   }, {}, path);
@@ -642,9 +643,14 @@ it('opens processing history for the newly uploaded media after the upload lock 
   expect(host.querySelector('.jobs-panel')).not.toBeNull(); expect(host.querySelector('.upload-card')).toBeNull();
 });
 it('retains live-text recording drafts before automatically opening the new job', async () => {
-  const browser = browserRecording(); await mountProcessingUpload();
-  await act(() => uploadButton('Bắt đầu thu').click());
-  await act(() => browser.Speech.instances[0].result([['Chữ cần giữ', true]]));
+  browserRecording(); await mountProcessingUpload();
+  vi.useFakeTimers();
+  try {
+    await act(async () => uploadButton('Bắt đầu thu').click());
+    await act(() => vi.advanceTimersByTimeAsync(10000));
+  } finally {
+    vi.useRealTimers();
+  }
   await act(() => uploadButton('Dừng thu').click()); await act(() => uploadButton('Dùng bản thu làm nguồn').click());
   await optInAndUpload();
   expect(new URLSearchParams(window.location.search).get('tab')).toBe('content');
