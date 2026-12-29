@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ocrTranslationHint } from "../ocr/translation";
 import { FolderOpen, Pause, UploadCloud, X } from "lucide-react";
 import { api } from "../../../shared/api/client";
 import { uploadChunks, UploadSessionClosedError } from "./upload";
@@ -403,6 +404,7 @@ export function UploadPanel({
       <fieldset className="stack upload-options" disabled={busy || recordingActive}>
         <label className="checkbox-label"><input type="checkbox" aria-label="Xử lý sau khi tải lên" checked={automatic} onChange={event => setAutomatic(event.target.checked)} />Xử lý sau khi tải lên</label>
         {automatic && <>
+          {image && <p className="provider-note">{ocrTranslationHint(project.language_code)}</p>}
           <label className="checkbox-label"><input type="checkbox" aria-label="Văn bản TXT" checked={transcript} onChange={event => setTranscript(event.target.checked)} />{image ? "Văn bản OCR (TXT)" : "Bản ghi (TXT)"}</label>
           {!image && <>
             {chooseBilling && <label>Hình thức xử lý<select aria-label="Hình thức xử lý" value={billingMode} onChange={event => setBillingMode(event.target.value as "free" | "paid")}>

@@ -130,6 +130,7 @@ export function ProjectForm({
               <option value="th">Tiếng Thái</option>
               <option value="auto">Tự nhận diện</option>
             </select>
+            <small>Chọn Tiếng Việt hoặc Tiếng Anh để dịch lời thoại và chữ trong ảnh. Bản dịch nằm dưới câu gốc. Chọn Tự nhận diện để giữ nguyên tiếng gốc.</small>
           </label>
           <div className="form-actions">
             <button type="button" className="button secondary" onClick={close}>

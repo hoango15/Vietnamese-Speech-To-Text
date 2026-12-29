@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { History, Play } from "lucide-react";
+import { ocrTranslationHint } from "../ocr/translation";
 import { api } from "../../../shared/api/client";
 import type { Capabilities, Job, List, Media, Project } from "../../../shared/types";
 import { ErrorBox } from "../../../shared/ui/components";
@@ -87,7 +88,7 @@ export function ProcessPanel({ project, media, onComplete, disabled = false }: {
     <div className="section-heading"><h3>Xử lý nội dung</h3><span className="badge">{image ? "OCR" : "ASR"}</span></div>
     {capabilities.error && <ErrorBox error={capabilities.error} retry={capabilities.reload} />}
     {jobs.error && <ErrorBox error={jobs.error} retry={jobs.reload} />}
-    <p className="muted small-text">{image ? "Nhận dạng văn bản từ ảnh bằng OCR." :
+    <p className="muted small-text">{image ? ocrTranslationHint(project.language_code) :
       `Nhận dạng giọng nói${capabilities.data ? " · " + capabilities.data.asr_model : ""}. ${capabilities.data?.diarization ? "Có hỗ trợ nhận diện người nói tự động." : "Gán người nói thủ công trong trình biên tập."}`}</p>
     {!image && capabilities.data?.asr_provider === "colab" && <p className="provider-note">
       Âm thanh sẽ được gửi tới Colab đã cấu hình để nhận dạng. Tệp nguồn và kết quả được quản lý trong dự án.
