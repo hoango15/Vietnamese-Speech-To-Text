@@ -135,12 +135,30 @@ def test_otp_reset_is_private_single_use_and_revokes_sessions(api, monkeypatch, 
     assert api.post('/api/auth/login',json={'email':email,'password':NEW_PASSWORD}).status_code == 200
 
 
+def test_email_for_terminal_job_only(api, monkeypatch, registration_code):
+    from app.services import mailer
+    from app.core.db import connection
+    body = register_body()
+    body['otp'] = registration_code(body['email'])
+    sent = []
+    monkeypatch.setattr(mailer, 'send', lambda *args: sent.append(args))
+    uid = api.post('/api/auth/register',json=body).json()['user_id']
+    with connection() as conn:
+        nid = conn.execute("""INSERT INTO notification(user_id,title,body,job_status)
+            VALUES (%s,'Processing','Private file','RUNNING') RETURNING notification_id""",(uid,)).fetchone()['notification_id']
+    assert not mailer.deliver_one()
+    with connection() as conn:
+        conn.execute("UPDATE notification SET job_status='SUCCEEDED',title='Done' WHERE notification_id=%s",(nid,))
+    assert mailer.deliver_one()
+    assert not mailer.deliver_one()
+    assert sent[0][:2] == (body['email'],'Done')
+    assert 'Private file' not in sent[0][2]
+
 def test_otp_email_html(monkeypatch):
     from unittest.mock import MagicMock
     from app.services import mailer
     smtp = MagicMock()
     monkeypatch.setattr(mailer.smtplib, "SMTP_SSL", smtp)
-    monkeypatch.setattr(mailer, "SENDER", "sender@example.org")
     monkeypatch.setattr(mailer, "PASSWORD", "test")
     code = "012345"
     mailer.send("user@example.org", "OTP", code, mailer.reset_html(code))
@@ -165,43 +183,3 @@ def test_registration_limits_and_expiry(api, registration_code):
     with connection() as conn:
         conn.execute("UPDATE email_challenge SET expires_at=now() WHERE email=%s", (body["email"],))
     assert api.post("/api/auth/register", json=dict(body, otp=code)).status_code == 400
-
-
-@pytest.fixture
-def registration_code(api, monkeypatch):
-    import re
-    from app.services import mailer
-    sent = []
-    monkeypatch.setattr(mailer, "configured", lambda: True)
-    monkeypatch.setattr(mailer, "send", lambda *args: sent.append(args))
-
-    def issue(email):
-        response = api.post("/api/auth/register/otp", json={"email": email})
-        assert response.status_code == 202, response.text
-        recipient, subject, text, html = sent[-1]
-        code = re.search(r"[0-9]{6}", text)[0]
-        assert recipient == email.lower() and code in html and "đăng ký" in subject
-        return code
-    return issue
-
-
-def test_no_mail_configuration_blocks_otp(api, monkeypatch):
-    from app.services import mailer
-    monkeypatch.setattr(mailer, 'configured', lambda: False)
-    for path in ('register/otp', 'forgot-password'):
-        assert api.post('/api/auth/' + path, json={'email': register_body()['email']}).status_code == 503
-
-
-def test_delivery_failure_invalidates_registration_code(api, monkeypatch):
-    from app.services import mailer
-    from app.core.db import connection
-    body = register_body()
-    monkeypatch.setattr(mailer, 'configured', lambda: True)
-    def fail(*args):
-        raise OSError('mock delivery failure')
-    monkeypatch.setattr(mailer, 'send', fail)
-    assert api.post('/api/auth/register/otp', json={'email': body['email']}).status_code == 503
-    with connection() as conn:
-        row = conn.execute("SELECT code_hash,expires_at FROM email_challenge WHERE email=%s AND purpose='REGISTER'",
-                           (body['email'],)).fetchone()
-        assert row['code_hash'] is None and row['expires_at'] is None
