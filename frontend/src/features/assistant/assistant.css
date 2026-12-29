@@ -164,6 +164,16 @@
   flex-wrap: wrap;
 }
 
+.assistant-edit {
+  padding: 8px 14px;
+  border-top: 1px solid var(--assistant-line);
+}
+
+.assistant-file {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .assistant-scope,
 .assistant-history {
   padding: 8px 14px;

@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
+import { api } from "../../shared/api/client";
 import { WorkspaceLayout } from "../../app/layouts/WorkspaceLayout";
 import { AuthContext } from "../auth/AuthProvider";
 import type { User } from "../../shared/types";
@@ -512,4 +513,40 @@ it("replaces the guide menu with selected steps and lets users choose another gu
   expect(panel.querySelector("ol")).toBeNull();
   await click(host, "Tải tệp và ghi âm");
   expect(panel.querySelector("ol")?.textContent).toContain("Trong Nội dung, tải tệp hoặc ghi âm.");
+});
+
+it("renames a conversation, edits a sent message, and downloads message attachments", async () => {
+  const download = vi.spyOn(api, "download").mockResolvedValue(undefined);
+  let title = support.title;
+  const userMessage = { ...message, role: "user" as const, content: "Tin nhắn ban đầu", citations: [], cards: [],
+    attachment: { file_name: "ghi-chu.txt", size: 12 }, edited: false };
+  const url = "/api/assistant/conversations/support-a";
+  const { host } = await mount("/", (path, method) => {
+    const request = requests.at(-1)!;
+    if (path.startsWith("/api/assistant/conversations?")) return Response.json({ items: [{ ...support, title }], total: 1 });
+    if (path === url && method === "PATCH") title = (request.body as { title: string }).title;
+    if (path === url + "/messages/reply-1" && method === "PATCH") {
+      userMessage.content = (request.body as { content: string }).content;
+      userMessage.edited = true;
+    }
+    if (path === url || path.startsWith(url + "/messages/")) return Response.json({ ...support, title, items: [userMessage] });
+    return capability(path);
+  });
+  const change = async (field: HTMLInputElement | HTMLTextAreaElement, value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(host, "Trợ lý Thanh Âm");
+  await click(host, "Đổi tên hội thoại");
+  await change(host.querySelector(".assistant-edit input")!, "Ghi chú tuần");
+  await click(host, "Lưu");
+  expect(host.querySelector(".assistant-history option")?.textContent).toContain("Ghi chú tuần");
+  await click(host, "Sửa tin nhắn");
+  await change(host.querySelector(".assistant-edit textarea")!, "Tin đã sửa");
+  await click(host, "Lưu");
+  expect(host.querySelector(".assistant-log")?.textContent).toContain("Tin đã sửa");
+  expect(host.querySelector(".assistant-log")?.textContent).toContain("Đã chỉnh sửa");
+  await click(host, "ghi-chu.txt");
+  expect(download).toHaveBeenCalledWith("/assistant/conversations/support-a/messages/reply-1/attachment", "ghi-chu.txt");
+  download.mockRestore();
 });

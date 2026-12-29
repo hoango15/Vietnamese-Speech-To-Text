@@ -28,6 +28,9 @@ export interface Message {
   cards: Card[];
   resource_bindings: { project_id: string; kind?: string; source_record_id?: string; version?: string }[];
   created_at: string;
+  edited?: boolean;
+  redacted?: boolean;
+  attachment?: { file_name: string; size: number };
 }
 
 export interface Citation {
