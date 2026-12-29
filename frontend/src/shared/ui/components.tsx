@@ -10,10 +10,10 @@ export function Loading() {
   );
 }
 
-export function Avatar({ name }: { name: string }) {
+export function Avatar({ name, src }: { name: string; src?: string }) {
   return (
     <span className="avatar">
-      {name
+      {src ? <img src={src} alt="" /> : name
         .split(" ")
         .filter(Boolean)
         .slice(-2)
@@ -94,9 +94,18 @@ export const statusNames: Record<string, string> = {
   RUNNING: "Đang xử lý",
   SUCCEEDED: "Hoàn thành",
   CANCELED: "Đã hủy",
-  EDITOR: "Chỉnh sửa nội dung",
-  VIEWER: "Chỉ xem",
+  OPEN: "Chưa thực hiện",
+  IN_PROGRESS: "Đang thực hiện",
+  DONE: "Hoàn thành",
+  ADMIN: "Quản trị viên",
+  MANAGER: "Quản lý dự án",
   PROJECT_MANAGER: "Quản lý dự án",
+  COMPANY_OWNER: "Chủ công ty",
+  MEMBER: "Thành viên",
+  VIEWER: "Chỉ xem",
+  EDITOR: "Chỉnh sửa nội dung",
+  PENDING: "Đang chờ",
+  SKIPPED: "Bỏ qua",
 };
 
 export function Status({ code }: { code: string }) {

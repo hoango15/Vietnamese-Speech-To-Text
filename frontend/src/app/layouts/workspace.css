@@ -462,3 +462,34 @@
     min-height: 36px;
   }
 }
+
+.topbar-create { white-space: nowrap; padding: 9px 13px; }
+@media (max-width: 960px) {
+  .topbar-create { padding: 9px; }
+  .topbar-create span { display: none; }
+}
+.app .topbar .nav-toggle { flex-shrink: 0; color: var(--season-accent, var(--teal)); }
+.app.nav-collapsed { --rail-width: 76px; }
+.app.nav-collapsed .app-main {
+  margin-left: var(--rail-width);
+  width: calc(100% - var(--rail-width));
+}
+.app.nav-collapsed .sidebar {
+  width: var(--rail-width);
+  padding: 20px 8px 0;
+  scrollbar-width: thin;
+}
+.app.nav-collapsed .sidebar :is(.brand, nav a) {
+  padding-inline: 0;
+  justify-content: center;
+}
+.app.nav-collapsed .sidebar nav a { min-height: 40px; }
+.app.nav-collapsed .sidebar .nav-caption { display: none; }
+.app.nav-collapsed .sidebar > nav {
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.app.nav-collapsed .sidebar-bottom { padding-top: 8px; }
+.app.nav-collapsed .sidebar-user { flex-direction: column; padding: 12px 0; }
+.app.nav-collapsed .sidebar-user .icon-button { width: 36px; }

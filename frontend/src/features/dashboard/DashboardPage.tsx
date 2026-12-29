@@ -1,3 +1,4 @@
+import { useFilterList } from "../../shared/ui/ListFilters";
 import { useEffect, useState } from "react";
 import type { Audit, AuditList, Project } from "../../shared/types";
 import { ProjectCards } from "../projects/components/ProjectCards";
@@ -25,7 +26,7 @@ export function DashboardPage() {
       };
     }>("/dashboard");
   const [activityPage, setActivityPage] = useState(1);
-  const activity = useResource<AuditList>(`/audit-logs?page=${activityPage}&page_size=7`);
+  const activity = useFilterList<AuditList>(`/audit-logs?page=${activityPage}&page_size=7`, [["full_name", "Người thực hiện"], ["action_name", "Thao tác"], ["entity_name", "Tài nguyên"], ["occurred_at", "Ngày hoạt động", "date"]], () => setActivityPage(1));
   const deletion = useAuditDeletion(activity.reload);
   useEffect(() => {
     if (activity.loading || activity.error || !activity.data) return;
@@ -156,9 +157,10 @@ export function DashboardPage() {
             <Activity size={18} />
           </div>
           <div className="activity-actions">
-            <button className="button secondary small" disabled={deletion.busy || activity.loading || Boolean(activity.error) || !activity.data?.deletable_total}
+            <button className="button secondary small" disabled={activity.filtering || deletion.busy || activity.loading || Boolean(activity.error) || !activity.data?.deletable_total}
               onClick={() => deletion.remove()}><Trash2 size={14} />Xóa tất cả</button>
           </div>
+          {activity.filters}
           {activity.error ? <ErrorBox error={activity.error} retry={activity.reload} /> : activity.loading ? <Loading /> : activity.data?.items.length ? (
             <ol className="activity-list">
               {activity.data.items.map((entry) => (

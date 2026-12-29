@@ -1,10 +1,12 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, matchPath, useLocation, useNavigate } from "react-router-dom";
-import { Activity, AudioLines, Bell, BookOpen, Building2, ChevronRight, CreditCard, FolderClosed, HardDrive, LogOut, Menu, ScrollText, Search, Settings, Users, X } from "lucide-react";
+import { Activity, AudioLines, Bell, BookOpen, Building2, ChevronRight, CreditCard, FolderClosed, HardDrive, LogOut, Menu, Palette, PanelLeftClose, PanelLeftOpen, Plus, ScrollText, Search, Settings, Users, X } from "lucide-react";
 import { useAuth } from "../../features/auth/AuthProvider";
 import { Avatar, Loading } from "../../shared/ui/components";
 import { ThemeToggle } from "../../shared/ui/ThemeProvider";
 import { Assistant } from "../../features/assistant/Assistant";
+import { canCreateProject } from "../../features/projects/lib/permissions";
+import { ProjectForm } from "../../features/projects/components/ProjectForm";
 import { managementNavigation, workspaceNavigation, workspaceSections } from "./navigation";
 import { SeasonBanner, SeasonContext, SeasonGarland, useSeason } from "./Season";
 import "./workspace.css";
@@ -22,10 +24,15 @@ const adminNavigation: typeof managementNavigation = [
 ];
 
 export function WorkspaceLayout() {
-  const { user } = useAuth();
+  const { user, avatarUrl } = useAuth();
   const season = useSeason(Boolean(user));
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem("thanh-am:collapsed-nav") === "1"; }
+    catch { return false; }
+  });
   const [mobile, setMobile] = useState(false);
   const [compact, setCompact] = useState(() => window.matchMedia("(max-width: 760px)").matches);
+  const [creating, setCreating] = useState(false);
   const [q, setQ] = useState("");
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const navigate = useNavigate();
@@ -106,10 +113,12 @@ export function WorkspaceLayout() {
 
   const current = workspaceSections.find((section) => section.path === location.pathname);
   const adminMode = user.user_role_code === "ADMIN" && /^\/admin(?:\/|$)/.test(location.pathname);
+  const rail = collapsed && !compact;
+  const toggleLabel = rail ? "Mở rộng menu" : "Thu gọn menu";
 
   return (
     <SeasonContext.Provider value={season}>
-    <div className="app" data-season={season.season}>
+    <div className={"app" + (rail ? " nav-collapsed" : "")} data-season={season.season}>
       <a className="skip-link" href="#main-content">Đến nội dung chính</a>
       <aside
         id="workspace-navigation"
@@ -120,36 +129,40 @@ export function WorkspaceLayout() {
         aria-modal={compact && mobile ? true : undefined}
         aria-label="Menu không gian làm việc"
       >
-        <Link className="brand" to="/" onClick={() => setMobile(false)}>
+        <Link className="brand" title={rail ? "Thanh Âm" : undefined} to="/" onClick={() => setMobile(false)}>
           <span className="brand-icon"><AudioLines size={25} /></span>
-          <span>Thanh Âm<small>KHÔNG GIAN LÀM VIỆC</small></span>
+          <span className={rail ? "sr-only" : undefined}>Thanh Âm<small>KHÔNG GIAN LÀM VIỆC</small></span>
         </Link>
-        <SeasonGarland season={season.season} />
+        {!rail && <SeasonGarland season={season.season} />}
         <button type="button" className="mobile-close icon-button" aria-label="Đóng menu" onClick={() => setMobile(false)}>
           <X />
         </button>
         <div className="nav-caption">KHÔNG GIAN LÀM VIỆC</div>
         <nav aria-label="Điều hướng chính">
           {workspaceNavigation.filter((item) => !item.roles || item.roles.includes(user.user_role_code)).map((item) => (
-            <NavLink end={item.path === "/"} key={item.path} to={item.path} onClick={() => setMobile(false)}>
-              <item.icon size={20} /><span>{item.label}</span>
+            <NavLink end={item.path === "/"} key={item.path} title={rail ? item.label : undefined} to={item.path} onClick={() => setMobile(false)}>
+              <item.icon size={20} /><span className={rail ? "sr-only" : undefined}>{item.label}</span>
             </NavLink>
           ))}
         </nav>
         <div className="nav-caption settings-caption">QUẢN LÝ</div>
         <nav aria-label="Cài đặt">
           {[...managementNavigation, ...(adminMode ? adminNavigation : [])].filter((item) => !item.roles || item.roles.includes(user.user_role_code)).map((item) => (
-            <NavLink key={item.path} to={item.path} onClick={() => setMobile(false)}>
-              <item.icon size={20} /><span>{item.label}</span>
+            <NavLink key={item.path} title={rail ? item.label : undefined} to={item.path} onClick={() => setMobile(false)}>
+              <item.icon size={20} /><span className={rail ? "sr-only" : undefined}>{item.label}</span>
             </NavLink>
           ))}
         </nav>
         <div className="sidebar-bottom">
           <div className="sidebar-user">
-            <Avatar name={user.full_name} />
-            <Link to="/profile" className="sidebar-profile" onClick={() => setMobile(false)}>
-              <strong>{user.full_name}</strong><small>{user.email}</small>
-            </Link>
+            {rail ? <Link to="/profile" title="Hồ sơ của tôi" aria-label="Hồ sơ của tôi">
+              <Avatar name={user.full_name} src={avatarUrl} />
+            </Link> : <>
+              <Avatar name={user.full_name} src={avatarUrl} />
+              <Link to="/profile" className="sidebar-profile" onClick={() => setMobile(false)}>
+                <strong>{user.full_name}</strong><small>{user.email}</small>
+              </Link>
+            </>}
             <Link
               aria-label="Đăng xuất"
               title="Đăng xuất"
@@ -168,6 +181,16 @@ export function WorkspaceLayout() {
       <div className="app-main" inert={compact && mobile}>
         <header className="topbar">
           <div className="topbar-left">
+            {!compact && <button type="button" className="icon-button nav-toggle"
+              aria-label={toggleLabel} title={toggleLabel}
+              aria-controls="workspace-navigation" aria-expanded={!rail}
+              onClick={() => {
+                setCollapsed(!collapsed);
+                try { localStorage.setItem("thanh-am:collapsed-nav", collapsed ? "0" : "1"); }
+                catch { /* Still usable when browser storage is disabled. */ }
+              }}>
+              {rail ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}
+            </button>}
             <button
               type="button"
               className="mobile-menu icon-button"
@@ -200,13 +223,16 @@ export function WorkspaceLayout() {
               />
               <kbd>↵</kbd>
             </form>
+            {user.user_role_code === "ADMIN" && <Link className="icon-button" to="/admin/system"
+              aria-label="Giao diện lễ hội" title="Giao diện lễ hội"><Palette size={19} /></Link>}
             <ThemeToggle />
             <Link className="notification-button icon-button" to="/notifications" aria-label="Thông báo">
               <Bell size={20} />
               {unreadNotifications > 0 && <span className="notification-count-badge" aria-label={`${unreadNotifications} thông báo chưa đọc`}>{unreadNotifications > 99 ? "99+" : unreadNotifications}</span>}
             </Link>
             <span className="header-divider" />
-            <Link to="/profile" aria-label="Hồ sơ của tôi"><Avatar name={user.full_name} /></Link>
+            {canCreateProject(user.user_role_code) && <button type="button" className="button topbar-create" aria-label="Tạo dự án mới" onClick={() => setCreating(true)}><Plus size={17} /><span>Dự án mới</span></button>}
+            <Link to="/profile" aria-label="Hồ sơ của tôi"><Avatar name={user.full_name} src={avatarUrl} /></Link>
           </div>
         </header>
         <SeasonBanner season={season.season} />
@@ -219,6 +245,7 @@ export function WorkspaceLayout() {
         </footer>
       </div>
       <Assistant key={user.user_id} projectId={matchPath("/projects/:id", location.pathname)?.params.id} />
+      {creating && <ProjectForm initialScope={location.pathname === "/my-projects" ? "PERSONAL" : undefined} onClose={() => setCreating(false)} onSaved={saved => { setCreating(false); navigate(`/projects/${saved.project_id}?tab=content`); }} />}
     </div>
     </SeasonContext.Provider>
   );
