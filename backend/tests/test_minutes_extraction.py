@@ -182,6 +182,19 @@ def test_summary_captures_a_midmeeting_risk_within_a_repeated_topic():
     assert 'rủi ro thiếu vốn' in result['summary_text']
 
 
+def test_summary_joins_contiguous_fragments_and_filters_short_reactions():
+    from app.services.minutes_extraction import extract as extract_segments
+
+    texts = ['Hey.', 'I learned Chinese in school,', 'and practiced with my family.',
+             'Oh.', 'Our group discussed how possessives differ across languages.', 'Bye.']
+    source = [{'segment_text': text, 'start_ms': index * 1000, 'end_ms': index * 1000 + 950}
+              for index, text in enumerate(texts)]
+    summary = extract_segments(source)['summary_text']
+    assert 'I learned Chinese in school, and practiced with my family.' in summary
+    assert 'possessives differ across languages.' in summary
+    assert all(reaction not in summary for reaction in ('Hey.', 'Oh.', 'Bye.'))
+
+
 def test_named_commitment_is_an_action_with_explicit_owner():
     result = extract('Nguyễn Văn An nhận nhiệm vụ kiểm thử, hạn 2026-11-25, trạng thái: hoàn thành.')
     action = result['action_items'][0]
@@ -236,3 +249,70 @@ def test_summary_never_cuts_off_a_late_negating_qualifier():
     assert 'Kết thúc cuộc họp.' in result['summary_text']
     assert text in result['topics'][0]['topic_summary']
     assert 'tóm tắt' in result['notes_text'] and 'giới hạn' in result['notes_text']
+
+def test_topic_preview_uses_grounded_titles_and_falls_back(monkeypatch):
+    from app.services import local_llm
+    from app.services.minutes_extraction import topic_preview
+    rows = [dict(start_ms=0, segment_text="Ngân sách dự án tăng."),
+            dict(start_ms=2000, segment_text="Kiểm thử ứng dụng mới.")]
+    monkeypatch.setattr(local_llm, 'generate', lambda *args: {'choices':[1, 999]})
+    topics, used = topic_preview(rows)
+    assert used and topics[0]['topic_title'].startswith('Ngân sách')
+    assert topics[1]['topic_title'] == 'Kiểm thử ứng dụng mới'
+    monkeypatch.setattr(local_llm, 'generate', lambda *args: {'choices':[1, 0]})
+    merged, used = topic_preview(rows)
+    assert used and len(merged) == 1 and 'Kiểm thử' in merged[0]['topic_summary']
+    def offline(*args):
+        raise TimeoutError()
+    monkeypatch.setattr(local_llm, 'generate', offline)
+    result, used = topic_preview(rows)
+    assert not used and len(result) == 2
+
+
+def test_long_recording_uses_compact_ordered_topics():
+    from app.services.minutes_extraction import extract
+    rows = [dict(start_ms=i*7000, segment_text=f'Rà soát nội dung số {i} trong buổi họp.') for i in range(246)]
+    topics = extract(rows)['topics']
+    assert 5 <= len(topics) < 20
+    assert all(len(t['topic_summary'].splitlines()) <= 5 for t in topics)
+    times = [t['source_start_ms'] for t in topics]
+    assert times == sorted(times) and times[0] == 0
+
+def test_brief_reunites_scattered_business_issues_with_sources():
+    from app.services.minutes_extraction import topic_preview
+    rows = [dict(start_ms=i*10000, segment_text=text) for i,text in enumerate([
+        "Chi phí máy chủ tăng 20%.", "Kiểm thử giao diện đã xong.",
+        "Ngân sách quý sau chưa được duyệt.", "Kiểm thử thanh toán còn lỗi.",
+        "Chi phí máy chủ tăng 20%."])]
+    result,ai=topic_preview(rows,vietnamese=True)
+    assert not ai and len(result)==2
+    assert result[0]["topic_title"]=="Ngân sách và chi phí"
+    assert result[0]["topic_summary"].count("20%")==1
+    assert "chưa được duyệt" in result[0]["topic_summary"]
+    assert [e["source_start_ms"] for e in result[0]["evidence"]]==[0,20000]
+
+
+def test_translated_brief_rejects_changed_numbers_and_negation(monkeypatch):
+    from app.services import local_llm
+    from app.services.minutes_extraction import topic_preview
+    rows=[dict(start_ms=100,segment_text="The team cannot release version 3.")]
+    monkeypatch.setattr(local_llm,'generate',lambda *args: {'vi': 'Đã phát hành phiên bản 4.'})
+    result,used=topic_preview(rows,vietnamese=True)
+    assert result[0]['topic_summary']==rows[0]['segment_text'] and not used
+    monkeypatch.setattr(local_llm,'generate',lambda *args: {'vi':'Nhóm chưa thể phát hành phiên bản 3.'})
+    result,used=topic_preview(rows,vietnamese=True)
+    assert used and 'chưa thể' in result[0]['topic_summary']
+    assert result[0]['evidence'][0]['text']==rows[0]['segment_text']
+
+
+def test_language_discussion_uses_only_supported_examples():
+    from app.services.minutes_extraction import topic_preview
+    texts=["I learned Arabic in school.", "I learned German at university.",
+           "I grew up with several languages.", "There are many language dialects.",
+           "We discussed the grammar at the end of the noun.", "We put the noun first.",
+           "You should not be afraid of making mistakes.", "The point is to understand each other.",
+           "I never learned Korean in school.", "I write a diary in that language."]
+    result,_=topic_preview([dict(segment_text=t,start_ms=i*1000) for i,t in enumerate(texts)],vietnamese=True)
+    assert any('Ả Rập' in t['topic_summary'] for t in result)
+    assert not any('tiếng Hàn' in t['topic_summary'] for t in result)
+    assert all(e['text'] in texts for t in result for e in t['evidence'])

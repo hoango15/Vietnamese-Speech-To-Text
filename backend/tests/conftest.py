@@ -13,9 +13,8 @@ def api():
     config.DATABASE_URL = os.environ['TEST_DATABASE_URL']
     config.MIGRATION_DATABASE_URL = config.DATABASE_URL
     config.STORAGE_ROOT = Path(os.getenv('TEST_STORAGE_ROOT', str(Path(__file__).resolve().parents[2] / '.runtime/test-storage'))).resolve()
-    if os.getenv('TEST_DATABASE_PREPARED') != '1':
-        from app.bootstrap import migrate
-        migrate()
+    from app.bootstrap import migrate
+    migrate()
     from fastapi.testclient import TestClient
     from app.main import app
     with TestClient(app) as client:
@@ -61,3 +60,21 @@ def accounts(api):
 @pytest.fixture
 def independent_accounts(api):
     return make_accounts(api, with_companies=False)
+
+
+@pytest.fixture
+def registration_code(api, monkeypatch):
+    import re
+    from app.services import mailer
+    sent = []
+    monkeypatch.setattr(mailer, "configured", lambda: True)
+    monkeypatch.setattr(mailer, "send", lambda *args: sent.append(args))
+
+    def issue(email):
+        response = api.post("/api/auth/register/otp", json={"email": email})
+        assert response.status_code == 202, response.text
+        recipient, subject, text, html = sent[-1]
+        code = re.search(r"[0-9]{6}", text)[0]
+        assert recipient == email.lower() and code in html and "đăng ký" in subject
+        return code
+    return issue

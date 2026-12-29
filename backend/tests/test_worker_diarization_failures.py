@@ -10,6 +10,13 @@ from app.core import config
 from app.services import diarization
 
 
+def test_partial_speaker_assignment_reports_detected_count(monkeypatch):
+    stages = []
+    monkeypatch.setattr(worker, 'stage', lambda *args: stages.append(args))
+    worker.finish_diarization('job', {'speakers': [{}]}, expected_speaker_count=2)
+    assert stages == [('job', 'DIARIZE', 'SUCCEEDED', 'Chỉ gán được 1/2 người nói vào bản ghi.')]
+
+
 @pytest.mark.parametrize('failure', [
     MemoryError('memory exhausted'), PermissionError('access denied'),
     SoftTimeLimitExceeded(), psycopg.OperationalError('connection lost'),

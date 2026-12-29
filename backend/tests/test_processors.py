@@ -13,6 +13,29 @@ from app.services import processors
 
 
 class ProcessorTests(unittest.TestCase):
+    def test_gladia_utterance_timestamps_export_subtitles_without_word_timings(self):
+        from app.services.paid_asr import _batch_result
+
+        result = _batch_result({'result': {'transcription': {'languages': ['vi', 'en'], 'utterances': [
+            {'start': 0.25, 'end': 1.5, 'text': 'Xin chào'},
+            {'start': 2, 'end': 3, 'text': 'Hello'},
+        ]}}}, False, 'auto', 'Gladia')
+        self.assertEqual(result['language_code'], 'vi')
+        for kind, separator in (('SRT', ','), ('VTT', '.')):
+            with self.subTest(kind=kind):
+                content, _, _ = processors.render_export(kind, '', segments=result['segments'])
+                self.assertIn(f'00:00:00{separator}250 --> 00:00:01{separator}500\nXin chào', content.decode())
+                self.assertIn(f'00:00:02{separator}000 --> 00:00:03{separator}000\nHello', content.decode())
+
+    def test_thai_transcript_rejects_a_repeated_latin_phrase(self):
+        texts = ["สวัสดีครับ"] + ["Mission to do in the wheel"] * 10
+        with self.assertRaisesRegex(RuntimeError, "lặp sai"):
+            processors._check_thai_transcript([{"segment_text": text} for text in texts])
+
+    def test_thai_transcript_allows_mixed_language_and_repeated_thai(self):
+        texts = ["สวัสดีครับ"] * 8 + ["Welcome to the presentation"]
+        processors._check_thai_transcript([{"segment_text": text} for text in texts])
+
     def test_srt_and_vtt_preserve_hour_and_millisecond_timestamps(self):
         segments = [{"start_ms": 3661002, "end_ms": 3662345,
                      "segment_text": "Xin chào Việt Nam", "speaker_id": "a"}]
@@ -29,18 +52,51 @@ class ProcessorTests(unittest.TestCase):
         content, _, _ = processors.render_export("SRT", "", max_chars_per_line=10, segments=[
             {"start_ms": 0, "end_ms": 6000, "segment_text": "Một hai ba bốn năm sáu bảy tám chín mười"}])
         self.assertEqual(content.decode(),
-                         "1\n00:00:00,000 --> 00:00:02,000\nMột hai ba\nbốn năm\n\n"
-                         "2\n00:00:02,000 --> 00:00:04,000\nsáu bảy\ntám chín\n\n"
-                         "3\n00:00:04,000 --> 00:00:06,000\nmười\n")
+                         "1\n00:00:00,000 --> 00:00:01,578\nMột hai ba\n\n"
+                         "2\n00:00:01,578 --> 00:00:03,947\nbốn năm\nsáu bảy\n\n"
+                         "3\n00:00:03,947 --> 00:00:06,000\ntám chín\nmười\n")
 
-    def test_subtitles_reject_missing_invalid_and_overlapping_timings(self):
+    def test_reading_budget_borrows_only_available_silence(self):
+        for gap in (0, 250, 2000):
+            start = 1000 + gap
+            segments = [dict(start_ms=0,end_ms=1000,segment_text="Bản dịch dài hơn câu thoại tiếng Anh ban đầu."),
+                        dict(start_ms=start,end_ms=start+1000,segment_text="The next speaker must stay on time.")]
+            for kind, sep in (("SRT",","),("VTT",".")):
+                text = processors.render_export(kind, "", segments=segments)[0].decode()
+                self.assertIn("00:00:00"+sep+"000 --> "+processors._timestamp(1000+min(gap,700),sep),text)
+                self.assertIn(processors._timestamp(start,sep)+" --> "+processors._timestamp(start+1000,sep),text)
+                self.assertIn(segments[0]["segment_text"]," ".join(text.split()))
+                self.assertEqual(segments[0]["end_ms"],1000)
+
+    def test_dense_cues_keep_positive_durations_and_final_anchor(self):
+        for duration in (3, 250, 3000, 10000):
+            cues = list(processors._caption_intervals(["a", "longer text", "last"], 500, 500+duration))
+            self.assertEqual(cues[0][0],500)
+            self.assertEqual(cues[-1][1],500+duration)
+            self.assertTrue(all(a < b for a,b,_ in cues))
+            self.assertTrue(all(a[1]==b[0] for a,b in zip(cues,cues[1:])))
+
+    def test_subtitles_reject_missing_and_invalid_timings(self):
         for segments in (None, [], [{"segment_text": "OCR"}],
                          [{"start_ms": -1, "end_ms": 1, "segment_text": "a"}],
-                         [{"start_ms": 2, "end_ms": 1, "segment_text": "a"}],
-                         [{"start_ms": 0, "end_ms": 5, "segment_text": "a"},
-                          {"start_ms": 4, "end_ms": 6, "segment_text": "b"}]):
+                         [{"start_ms": 2, "end_ms": 1, "segment_text": "a"}]):
             with self.subTest(segments=segments), self.assertRaises(ValueError):
                 processors.render_export("SRT", "", segments=segments)
+
+    def test_subtitles_group_overlapping_speech_without_losing_text(self):
+        segments = [
+            {"start_ms": 71415, "end_ms": 71895, "segment_text": "Lời chồng"},
+            {"start_ms": 69015, "end_ms": 82855, "segment_text": "Câu dài"},
+            {"start_ms": 71895, "end_ms": 75495, "segment_text": "Phần còn lại"},
+            {"start_ms": 82980, "end_ms": 86500, "segment_text": "Câu tiếp"},
+        ]
+        for kind, separator in (("SRT", ","), ("VTT", ".")):
+            with self.subTest(kind=kind):
+                content, _, _ = processors.render_export(kind, "", segments=segments)
+                result = content.decode()
+                self.assertIn(f"00:01:09{separator}015 --> 00:01:22{separator}855\n"
+                              "Câu dài Lời chồng Phần còn lại", result)
+                self.assertIn(f"00:01:22{separator}980 --> 00:01:26{separator}500\nCâu tiếp", result)
 
     def test_unicode_text_and_document_exports_are_real_files(self):
         text = "Tiếng Việt: quyết định & <công việc>\nDòng thứ hai"
@@ -149,6 +205,7 @@ class ProcessorTests(unittest.TestCase):
             with patch.dict(os.environ, {"WHISPER_MODEL_DIR": directory, "WHISPER_MODEL": "base"}), \
                     patch.object(processors.shutil, "which", return_value=None):
                 self.assertEqual(processors.capabilities(), {"asr": False, "ocr": False,
+                    "asr_options": {"colab": False, "deepgram": False},
                     "diarization": False, "llm": False, "asr_model": "base",
                     "asr_provider": "local", "text_provider": "local", "grammar": True})
             (Path(directory) / "base.pt").write_bytes(b"model")
@@ -176,3 +233,21 @@ class ProcessorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_original_above_translation_in_subtitles_and_word():
+    import io
+    from docx import Document
+    from app.services.processors import render_export
+    segments = [
+        dict(start_ms=0, end_ms=1000, segment_text="Xin chào", original_text="Hello"),
+        dict(start_ms=1000, end_ms=2000, segment_text="Giữ nguyên"),
+    ]
+    for kind in ("SRT", "VTT"):
+        content = render_export(kind, "", segments=segments)[0].decode()
+        assert "Hello\nXin chào" in content
+        assert content.count("Giữ nguyên") == 1
+    data = render_export("DOCX", "", "Xin chào\nGiữ nguyên", segments=segments)[0]
+    paragraphs = Document(io.BytesIO(data)).paragraphs
+    assert [p.text for p in paragraphs] == ["Hello", "Xin chào", "Giữ nguyên"]
+    assert paragraphs[0].runs[0].italic
