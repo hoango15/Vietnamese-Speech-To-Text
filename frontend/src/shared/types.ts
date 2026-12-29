@@ -25,6 +25,7 @@ export interface Project {
   company_name?: string | null;
   project_type?: "VIDEO" | "IMAGE" | "LECTURE" | "AUDIO" | null;
   can_invite?: boolean;
+  can_assign_manager?: boolean;
   is_project_manager?: boolean;
   project_status_code: string;
   owner_user_id: string;

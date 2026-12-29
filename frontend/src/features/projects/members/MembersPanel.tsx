@@ -22,7 +22,8 @@ export function MembersPanel({ project, onChanged }: { project: Project; onChang
     canInvite && !project.is_project_manager ? `/users/lookup?q=${encodeURIComponent(email)}${project.company_id ? `&company_id=${project.company_id}` : ""}` : null,
   );
   const admin = user?.user_role_code === "ADMIN";
-  const canChange = (member: Member) => canInvite && (admin || (member.permission !== "PROJECT_MANAGER" &&
+  const canAssignManager = project.can_assign_manager ?? admin;
+  const canChange = (member: Member) => canInvite && (canAssignManager || (member.permission !== "PROJECT_MANAGER" &&
     (!project.is_project_manager || member.user_role_code === "MEMBER" || member.user_role_code === "VIEWER")));
   const suggestionsId = useId();
   return (
@@ -38,6 +39,7 @@ export function MembersPanel({ project, onChanged }: { project: Project; onChang
         </div>
         {admin && project.can_manage && <button className="button secondary small" disabled={action.busy} onClick={() => setTransfer(true)}>Chuyển quản lý</button>}
       </div>
+      {canAssignManager && <p className="muted small-text">Chọn “Quản lý dự án” để giao quyền cho thành viên trong dự án này. Chọn lại “Chỉnh sửa nội dung” hoặc “Chỉ xem” để thu hồi quyền quản lý. Vai trò tài khoản và chủ dự án vẫn giữ nguyên.</p>}
       <div className="owner-row">
         <Avatar name={project.owner_name} />
         <div>
@@ -71,7 +73,7 @@ export function MembersPanel({ project, onChanged }: { project: Project; onChang
               onChanged?.();
                   }, "Đã cập nhật quyền thành viên.");
                 }}>
-                {admin && member.user_role_code === "MEMBER" && <option value="PROJECT_MANAGER">Quản lý dự án</option>}
+                {canAssignManager && member.user_role_code === "MEMBER" && <option value="PROJECT_MANAGER">Quản lý dự án</option>}
                 <option value="EDITOR" disabled={member.user_role_code === "VIEWER"}>Chỉnh sửa nội dung</option>
                 <option value="VIEWER">Chỉ xem và tải kết quả</option>
               </select> : <Status code={member.permission} />}
@@ -151,7 +153,7 @@ export function MembersPanel({ project, onChanged }: { project: Project; onChang
           <label>
             Quyền truy cập
             <select name="permission" defaultValue="EDITOR" disabled={action.busy}>
-              {admin && <option value="PROJECT_MANAGER">Quản lý dự án</option>}
+              {canAssignManager && <option value="PROJECT_MANAGER">Quản lý dự án</option>}
               <option value="EDITOR">Chỉnh sửa nội dung</option>
               <option value="VIEWER">Chỉ xem và tải kết quả</option>
             </select>

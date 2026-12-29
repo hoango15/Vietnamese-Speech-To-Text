@@ -22,7 +22,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await act(() => root.unmount());
   document.body.innerHTML = ""; vi.unstubAllGlobals(); requests = []; fails = false; delegated = false; permission = "EDITOR"; memberGone = false; memberRole = "MEMBER"; accountActive = true; readFails = false;
 });
-async function mount(canInvite = true, scope: "PERSONAL" | "TEAM" = "TEAM", role: Role = "COMPANY_OWNER") {
+async function mount(canInvite = true, scope: "PERSONAL" | "TEAM" = "TEAM", role: Role = "COMPANY_OWNER", canAssignManager?: boolean) {
   vi.stubGlobal("confirm", () => true);
   vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
     const method = options.method ?? "GET", body = options.body ? JSON.parse(options.body as string) : null;
@@ -40,7 +40,7 @@ async function mount(canInvite = true, scope: "PERSONAL" | "TEAM" = "TEAM", role
     if (readFails) return Response.json({ detail: "Không tải được thành viên" }, { status: 503 });
     return Response.json({ items: memberGone ? [] : [{ user_id: "u1", email: "an@company.vn", full_name: "An", permission, is_active: accountActive, user_role_code: memberRole }], total: memberGone ? 0 : 1 });
   });
-  const project = { project_id: "p1", owner_user_id: "owner", owner_name: "Quản lý", can_manage: canInvite, can_invite: canInvite, project_scope: scope, is_project_manager: delegated } as Project;
+  const project = { project_id: "p1", owner_user_id: "owner", owner_name: "Quản lý", can_manage: canInvite, can_invite: canInvite, ...(canAssignManager !== undefined ? { can_assign_manager: canAssignManager } : {}), project_scope: scope, is_project_manager: delegated } as Project;
   const user = { user_id: "owner", user_role_code: role } as User;
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host); roots.push(root);
@@ -115,6 +115,10 @@ it("allows delegated managers to invite by email without exposing company accoun
   expect(host.querySelector('form')).not.toBeNull();
   expect(host.querySelector('option[value="PROJECT_MANAGER"]')).toBeNull();
   expect(requests.some(r => r.path.startsWith("/api/users/lookup"))).toBe(false);
+});
+it("lets the company owner grant project management when can_assign_manager is true", async () => {
+  const host = await mount(true, "TEAM", "COMPANY_OWNER", true);
+  expect(host.querySelectorAll('option[value="PROJECT_MANAGER"]')).toHaveLength(2);
 });
 
 it("offers ownership transfer only to ADMIN and does not load account lists before opening it", async () => {
