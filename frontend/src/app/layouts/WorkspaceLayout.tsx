@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, matchPath, useLocation, useNavigate } from "react-router-dom";
-import { Activity, AudioLines, Bell, BookOpen, Building2, ChevronRight, FolderClosed, HardDrive, LogOut, Menu, ScrollText, Search, Settings, Users, X } from "lucide-react";
+import { Activity, AudioLines, Bell, BookOpen, Building2, ChevronRight, CreditCard, FolderClosed, HardDrive, LogOut, Menu, ScrollText, Search, Settings, Users, X } from "lucide-react";
 import { useAuth } from "../../features/auth/AuthProvider";
 import { Avatar, Loading } from "../../shared/ui/components";
 import { ThemeToggle } from "../../shared/ui/ThemeProvider";
@@ -13,6 +13,7 @@ const adminNavigation: typeof managementNavigation = [
   { path: "/admin/users", label: "Người dùng & phân quyền", icon: Users, roles: ["ADMIN"] },
   { path: "/admin/projects", label: "Dự án", icon: FolderClosed, roles: ["ADMIN"] },
   { path: "/admin/companies", label: "Công ty", icon: Building2, roles: ["ADMIN"] },
+  { path: "/admin/resources", label: "Gói và ví Redis", icon: CreditCard, roles: ["ADMIN"] },
   { path: "/admin/files", label: "Kho tệp", icon: HardDrive, roles: ["ADMIN"] },
   { path: "/admin/jobs", label: "Tác vụ AI", icon: Activity, roles: ["ADMIN"] },
   { path: "/admin/glossaries", label: "Từ điển thuật ngữ", icon: BookOpen, roles: ["ADMIN"] },

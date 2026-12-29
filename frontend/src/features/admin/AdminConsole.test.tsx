@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
+import { api } from "../../shared/api/client";
 import { AdminConsole } from "./AdminConsole";
 import { AuthContext } from "../auth/AuthProvider";
 import { NoticeProvider } from "../../shared/ui/NoticeProvider";
@@ -197,4 +198,52 @@ it("shows upload byte progress and unavailable service states without fabricated
   expect(systemHost.textContent).toContain("Không kết nối được hàng đợi Redis.");
   expect(systemHost.textContent).toContain("colab");
   expect(systemHost.textContent).not.toContain("NVIDIA");
+});
+
+it("downloads job logs and routes admin resource management with company credits", async () => {
+  const download = vi.spyOn(api, "download").mockResolvedValue(undefined);
+  await mount("/admin/jobs", url => {
+    if (url.startsWith("/api/admin/jobs")) return Response.json({ items: [{ job_id: "j1", project_id: "p1", project_title: "Họp quý", media_file_id: "m1", job_kind: "TRANSCRIBE", job_status_code: "FAILED", progress_percent: 42, created_at: "2026-11-04T00:00:00Z", error_message: "Lỗi", stages: [] }], total: 1 });
+    if (url === "/api/jobs/j1") return Response.json({ job_id: "j1", project_id: "p1", media_file_id: "m1", job_status_code: "FAILED", progress_percent: 42, created_at: "2026-11-04T00:00:00Z", error_message: "Lỗi", stages: [] });
+    return Response.json({ items: [], total: 0 });
+  });
+  const btn = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === label)!;
+  await act(async () => btn("Chi tiết").click());
+  await act(async () => btn("Tải nhật ký").click());
+  expect(download).toHaveBeenCalledWith("/jobs/j1/logs/download", "nhat-ky-tac-vu-j1.json");
+  download.mockRestore();
+  if (root) { await act(() => root!.unmount()); root = undefined; document.body.innerHTML = ""; }
+
+  const writes: unknown[] = [];
+  const host = await mount("/admin/resources", (url, options) => {
+    if (url === "/api/payments/admin/packages") return Response.json({ items: [{ code: "topup-50k", name: "Gói 50K", audience: "PERSONAL", package_kind: "TOPUP", amount_vnd: 50000, enabled: true }] });
+    if (url.startsWith("/api/companies")) return Response.json({ items: [{ company_id: "c1", company_name: "Công ty A", owner_user_id: "u-owner", owner_name: "Chủ A", owner_email: "owner@a.vn" }], total: 1 });
+    if (url === "/api/payments/admin/credits" && options.method === "POST") {
+      writes.push(JSON.parse(String(options.body)));
+      return Response.json({ ok: true });
+    }
+    return Response.json({ items: [], total: 0 });
+  });
+  expect(host.querySelector("h1")?.textContent).toBe("Gói và ví Redis");
+  expect(host.textContent).toContain("Gói 50K");
+  const walletSelect = [...host.querySelectorAll<HTMLSelectElement>("select")].filter(s => [...s.options].some(o => o.value === "BUSINESS")).at(-1)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(walletSelect, "BUSINESS");
+    walletSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    await Promise.resolve();
+  });
+  const companySelect = host.querySelector<HTMLSelectElement>('select[aria-label="Công ty và chủ công ty"]')!;
+  expect(companySelect).not.toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(companySelect, "c1/u-owner");
+    companySelect.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await change(host.querySelector<HTMLInputElement>('input[name="amount"]')!, "5000");
+  const reason = host.querySelector<HTMLTextAreaElement>('textarea[name="reason"]')!;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(reason, "Hỗ trợ công ty");
+    reason.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => reason.form!.requestSubmit());
+  expect(writes[0]).toMatchObject({ user_id: "u-owner", company_id: "c1", amount: 5000, reason: "Hỗ trợ công ty" });
 });

@@ -9,6 +9,7 @@ import { FilesPage } from "../files/FilesPage";
 import { GlossaryPage } from "../glossary/GlossaryPage";
 import { GeneralSettings } from "../settings/components/GeneralSettings";
 import { AdminPage } from "./AdminPage";
+import { AdminResources } from "./AdminResources";
 import { AdminAudit, AdminJobs, AdminUploads } from "./AdminOperations";
 import { CompaniesPage } from "../companies/CompaniesPage";
 import { SeasonSettings } from "../../app/layouts/Season";
@@ -34,6 +35,7 @@ export function AdminConsole() {
     <Route path="organization" element={<><PageTitle title="Tổ chức" subtitle="Thông tin workspace đang quản trị." /><GeneralSettings /></>} />
     <Route path="audit-logs" element={<AdminAudit />} />
     <Route path="system" element={<AdminSystem />} />
+    <Route path="resources" element={<AdminResources />} />
     <Route path="*" element={<Navigate to="/admin" replace />} />
   </Routes></div>;
 }
@@ -110,5 +112,3 @@ function AdminSystem() {
     </>}
   </>;
 }
-
-// B?ng di?u khi?n qu?n tr? vi�n v� t?ng quan h? th?ng
