@@ -1,3 +1,4 @@
+import { useFilters } from "../../../shared/ui/ListFilters";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../../shared/api/client";
 import { message } from "../../../shared/lib/errors";
@@ -20,6 +21,7 @@ const states = { PENDING: "Đang xử lý", READY: "Sẵn sàng", FAILED: "Lỗi
 
 export function VoiceProfilesPanel({ project, mediaId }: { project: Project; mediaId?: string }) {
   const base = `/projects/${project.project_id}/voice-profiles`;
+  const view = useFilters([["display_name","Tên hồ sơ"],["enabled","Sử dụng",{true:"Đã bật",false:"Đã tắt"}]]);
   const profiles = useResource<List<VoiceProfile>>(base);
   const media = useResource<List<Media>>(`/projects/${project.project_id}/media`);
   const action = useAction(), notice = useNotice();
@@ -74,7 +76,8 @@ export function VoiceProfilesPanel({ project, mediaId }: { project: Project; med
     {pollError && <ErrorBox error={pollError} retry={() => { setPollError(""); profiles.reload(); }} />}
     {validation && <p role="alert">{validation}</p>}
     {profiles.data && !profiles.loading && !profiles.error && !profiles.data.items.length && <Empty title="Chưa có mẫu giọng" description="Chọn đoạn giọng nói từ tệp nguồn để đăng ký hồ sơ đầu tiên." />}
-    {profiles.data?.items.map(profile => <div className="speaker-item" key={profile.voice_profile_id}>
+    {(view.filtering || (profiles.data?.items.length ?? 0) > 1) && view.filters}
+    {profiles.data?.items.filter(view.matches).map(profile => <div className="speaker-item" key={profile.voice_profile_id}>
       <form className="inline-form" onSubmit={event => {
         event.preventDefault();
         if (!canEdit || blocked) return;
