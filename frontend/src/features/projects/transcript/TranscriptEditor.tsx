@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDownToLine,
+  ChevronDown,
+  ChevronUp,
   History,
   Merge,
   Play,
@@ -14,14 +17,26 @@ import {
   Subtitles,
 } from "lucide-react";
 import { api } from "../../../shared/api/client";
-import { mergeSegments, reassignSpeaker, splitSegment, validateSegments } from "../lib/editor";
+import { mergeSegments, readingHint, reassignSpeaker, splitSegment, validateSegments } from "../lib/editor";
 import type { Capabilities, List, Project, Segment, Transcript, TranscriptVersion } from "../../../shared/types";
 import { date, time } from "../../../shared/lib/format";
+import { findTextMatches } from "../../../shared/lib/textSearch";
 import { Empty, ErrorBox, Loading, Modal } from "../../../shared/ui/components";
 import { useAction } from "../../../shared/hooks/useAction";
+import { useFilterList } from "../../../shared/ui/ListFilters";
 import { useResource } from "../../../shared/hooks/useResource";
 import { SpeakersDialog } from "./SpeakersDialog";
 import "./transcript.css";
+
+const languageNames = new Intl.DisplayNames(["vi"], { type: "language" });
+
+function languageName(code: string) {
+  try {
+    return languageNames.of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
 
 export function TranscriptEditor({
   project,
@@ -40,12 +55,14 @@ export function TranscriptEditor({
       `/projects/${project.project_id}/transcripts/current${mediaId ? "?media_file_id=" + encodeURIComponent(mediaId) : ""}`,
       true,
     ),
-    versions = useResource<List<TranscriptVersion>>(
+    versions = useFilterList<List<TranscriptVersion>>(
       `/projects/${project.project_id}/transcripts${mediaId ? "?media_file_id=" + encodeURIComponent(mediaId) : ""}`,
+      [["version_no", "Phiên bản", 1], ["created_at", "Ngày tạo", "date"]],
     ),
     [transcript, setTranscript] = useState<Transcript | null>(null),
     [dirty, setDirty] = useState(false),
     [q, setQ] = useState(""),
+    [matchIndex, setMatchIndex] = useState(0),
     [history, setHistory] = useState(false),
     [historyPreview, setHistoryPreview] = useState<Transcript | null>(null),
     [speakers, setSpeakers] = useState(false),
@@ -53,9 +70,43 @@ export function TranscriptEditor({
     action = useAction(),
     grammar = useAction(),
     capabilities = useResource<Capabilities>("/system/capabilities");
+  const localGrammar = capabilities.data?.text_provider === "local";
+  const grammarLabel = localGrammar ? "Chỉnh dấu câu" : "Sửa chính tả";
+  const query = q.trim();
+  const search = useMemo(() => {
+    const bySegment = new Map<number, { start: number; end: number; index: number }[]>();
+    let count = 0;
+    if (query) {
+      transcript?.segments.forEach((segment, index) => {
+        const matches = findTextMatches(segment.segment_text, query).map(match => ({ ...match, index: count++ }));
+        if (matches.length) bySegment.set(index, matches);
+      });
+    }
+    return { bySegment, count };
+  }, [query, transcript?.segments]);
+  const activeIndex = Math.min(matchIndex, search.count - 1);
+  const activeMark = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const mark = activeMark.current;
+    const mirror = mark?.closest<HTMLElement>(".segment-highlight");
+    const editor = mirror?.nextElementSibling as HTMLTextAreaElement | undefined;
+    if (!mark || !mirror || !editor) return;
+    mirror.scrollTop = editor.scrollTop;
+    const offset = mark.getBoundingClientRect().top - mirror.getBoundingClientRect().top;
+    if (offset < 0 || offset + mark.offsetHeight > editor.clientHeight) {
+      editor.scrollTop += offset - editor.clientHeight / 2;
+      mirror.scrollTop = editor.scrollTop;
+    }
+    editor.scrollIntoView?.({ block: "nearest" });
+  }, [activeIndex, query]);
+  function moveMatch(direction: number) {
+    if (search.count) setMatchIndex((activeIndex + direction + search.count) % search.count);
+  }
   const latestTranscript = useRef(transcript);
+  const savedSegments = useRef<Segment[]>([]);
   latestTranscript.current = transcript;
   useEffect(() => {
+    savedSegments.current = resource.data?.segments ?? [];
     setTranscript(resource.data);
     setDirty(false);
   }, [resource.data]);
@@ -87,15 +138,16 @@ export function TranscriptEditor({
       });
       const current = latestTranscript.current;
       if (current?.transcript_id !== source.transcript_id || current.revision !== source.revision || current.segments[index] !== segment)
-        throw new Error("Đoạn đã thay đổi trong khi sửa chính tả. Nội dung mới được giữ nguyên.");
+        throw new Error("Đoạn đã thay đổi trong khi kiểm tra văn bản. Nội dung mới được giữ nguyên.");
+      if (result.text === segment.segment_text) return;
       setTranscript({ ...current, segments: current.segments.map((item, i) => i === index ? { ...item, segment_text: result.text } : item) });
       setDirty(true);
       setValidation("");
-    }, "Đã sửa chính tả bản nháp. Kiểm tra nội dung trước khi lưu.");
+    }, localGrammar ? "Đã kiểm tra dấu câu. Xem bản nháp trước khi lưu." : "Đã kiểm tra chính tả. Xem bản nháp trước khi lưu.");
   }
   async function save() {
     if (!transcript || grammar.busy) return;
-    const error = validateSegments(transcript.segments);
+    const error = validateSegments(transcript.segments, savedSegments.current);
     if (error) {
       setValidation(error);
       return;
@@ -108,7 +160,8 @@ export function TranscriptEditor({
           body: {
             revision: transcript.revision,
             segments: transcript.segments.map(
-              ({ segment_id, start_ms, end_ms, segment_text, speaker_id }) => ({
+              ({ segment_id, source_ids, start_ms, end_ms, segment_text, speaker_id }) => ({
+                ...(source_ids ? { source_ids } : {}),
                 ...(segment_id ? { segment_id } : {}),
                 start_ms,
                 end_ms,
@@ -119,6 +172,7 @@ export function TranscriptEditor({
           },
         },
       );
+      savedSegments.current = result.segments;
       setTranscript(result);
       setDirty(false);
       versions.reload();
@@ -133,6 +187,7 @@ export function TranscriptEditor({
             {transcript
               ? `${transcript.segments.length} đoạn · Phiên bản ${transcript.version_no} · Revision ${transcript.revision}`
               : "Văn bản có dấu thời gian từ nội dung nguồn"}
+            {transcript?.language_code && <> · Ngôn ngữ: {languageName(transcript.language_code)}</>}
             {dirty && <span className="unsaved"> · Chưa lưu</span>}
           </p>
         </div>
@@ -157,6 +212,19 @@ export function TranscriptEditor({
           >
             <History size={18} />
           </button>
+          {transcript && !resource.loading && !resource.error && (
+            <button
+              className="button secondary small"
+              disabled={action.busy || grammar.busy || dirty}
+              onClick={() => action.run(() => api.download(
+                `/transcripts/${transcript.transcript_id}/download`,
+                `ban-ghi-v${transcript.version_no}.txt`,
+              ))}
+            >
+              <ArrowDownToLine size={16} />
+              Tải bản ghi (.txt)
+            </button>
+          )}
           {project.can_edit && transcript && (
             <button
               className="button small"
@@ -187,10 +255,25 @@ export function TranscriptEditor({
               <input
                 aria-label="Tìm trong bản ghi"
                 value={q}
-                onChange={(event) => setQ(event.target.value)}
+                onChange={(event) => { setQ(event.target.value); setMatchIndex(0); }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    moveMatch(event.shiftKey ? -1 : 1);
+                  }
+                }}
                 placeholder="Tìm trong bản ghi…"
               />
+              {query && <span className="segment-match-count" role="status">
+                {activeIndex + 1}/{search.count}
+              </span>}
             </div>
+            {query && <div className="row-actions segment-match-navigation">
+              <button type="button" className="icon-button" aria-label="Kết quả trước"
+                disabled={search.count < 2} onClick={() => moveMatch(-1)}><ChevronUp size={16} /></button>
+              <button type="button" className="icon-button" aria-label="Kết quả tiếp theo"
+                disabled={search.count < 2} onClick={() => moveMatch(1)}><ChevronDown size={16} /></button>
+            </div>}
             <button
               className="button secondary small"
               onClick={() => setSpeakers(true)}
@@ -201,21 +284,19 @@ export function TranscriptEditor({
             </button>
           </div>
           {project.can_edit && capabilities.data?.grammar && <p className="provider-note">
-            Sửa chính tả gửi nội dung đoạn được chọn tới Colab. Kết quả là bản nháp; kiểm tra trước khi lưu.
+            {localGrammar
+              ? "Chỉnh khoảng trắng trước dấu câu trên máy chủ. Kết quả là bản nháp."
+              : "Sửa chính tả gửi nội dung đoạn được chọn tới Colab. Kết quả là bản nháp; kiểm tra trước khi lưu."}
           </p>}
           {validation && <ErrorBox error={validation} />}
-          {q && !transcript.segments.some(segment => segment.segment_text.toLocaleLowerCase("vi").includes(q.toLocaleLowerCase("vi"))) && (
+          {query && search.count === 0 && (
             <Empty title="Không tìm thấy đoạn phù hợp" description="Thử từ khóa khác để tìm trong bản ghi." />
           )}
           <div className="segment-list">
             {transcript.segments.map((segment, index) => {
-              if (
-                q &&
-                !segment.segment_text
-                  .toLocaleLowerCase("vi")
-                  .includes(q.toLocaleLowerCase("vi"))
-              )
-                return null;
+              const matches = search.bySegment.get(index);
+              if (query && !matches) return null;
+              const hint = readingHint(segment, transcript.segments[index + 1]);
               return (
                 <article
                   className="segment"
@@ -234,14 +315,14 @@ export function TranscriptEditor({
                     {project.can_edit && (
                       <div className="segment-actions">
                         {capabilities.data?.grammar && <button className="icon-button"
-                          aria-label={"Sửa chính tả đoạn " + (index + 1)} title="Sửa chính tả bằng Colab"
+                          aria-label={grammarLabel + " đoạn " + (index + 1)} title={localGrammar ? grammarLabel : "Sửa chính tả bằng Colab"}
                           disabled={grammar.busy || action.busy || !segment.segment_text.trim()}
                           onClick={() => fixGrammar(index)}><SpellCheck size={15} /></button>}
                         <button
                           className="icon-button"
                           aria-label={"Tách đoạn " + (index + 1)}
-                          title="Tách đôi đoạn"
-                          disabled={action.busy || segment.end_ms - segment.start_ms < 2}
+                          title="Tách tại ranh giới từ và chia thời gian theo độ dài"
+                          disabled={action.busy || segment.end_ms - segment.start_ms < 2 || !/\S\s+\S/.test(segment.segment_text)}
                           onClick={() =>
                             updateSegments([
                               ...transcript.segments.slice(0, index),
@@ -350,18 +431,38 @@ export function TranscriptEditor({
                   <label className="sr-only" htmlFor={"segment-" + index}>
                     Nội dung đoạn {index + 1}
                   </label>
-                  <textarea
-                    id={"segment-" + index}
-                    rows={Math.max(
-                      2,
-                      Math.ceil(segment.segment_text.length / 85),
-                    )}
-                    readOnly={!project.can_edit || action.busy}
-                    value={segment.segment_text}
-                    onChange={(event) =>
-                      change(index, { segment_text: event.target.value })
-                    }
-                  />
+                  {segment.original_text && <p className="segment-original" lang="und"><small>Gốc</small><bdi>{segment.original_text}</bdi></p>}
+                  <div className="segment-text">
+                    {matches && <div className="segment-highlight" aria-hidden="true" tabIndex={-1}>
+                      {matches.map((match, i) => <span key={match.start}>
+                        {segment.segment_text.slice(matches[i - 1]?.end ?? 0, match.start)}
+                        <mark ref={match.index === activeIndex ? activeMark : undefined}
+                          className={match.index === activeIndex ? "active-match" : undefined}>
+                          {segment.segment_text.slice(match.start, match.end)}
+                        </mark>
+                      </span>)}
+                      {segment.segment_text.slice(matches.at(-1)?.end)}
+                      {"\u200b"}
+                    </div>}
+                    <textarea
+                      id={"segment-" + index}
+                      rows={Math.max(
+                        2,
+                        Math.ceil(segment.segment_text.length / 85),
+                      )}
+                      readOnly={!project.can_edit || action.busy}
+                      value={segment.segment_text}
+                      onScroll={event => {
+                        const editor = event.currentTarget;
+                        const mirror = editor.previousElementSibling;
+                        if (mirror instanceof HTMLElement) mirror.scrollTop = editor.scrollTop;
+                      }}
+                      onChange={(event) =>
+                        change(index, { segment_text: event.target.value })
+                      }
+                    />
+                  </div>
+                  {hint && <small className="muted">{hint}</small>}
                 </article>
               );
             })}
@@ -396,6 +497,7 @@ export function TranscriptEditor({
       )}
       {history && (
         <Modal title="Lịch sử bản ghi" onClose={() => setHistory(false)}>
+          {versions.filters}
           {versions.error ? (
             <ErrorBox error={versions.error} retry={versions.reload} />
           ) : versions.loading ? (
@@ -442,7 +544,7 @@ export function TranscriptEditor({
                   ) : null}
                 </div>
               ))}
-              {historyPreview && <div className="preview-text">{historyPreview.segments.map((segment, index) => <p key={index}>{segment.segment_text}</p>)}</div>}
+              {historyPreview && <div className="preview-text">{historyPreview.segments.map((segment, index) => <p key={index}>{segment.original_text && <><bdi>{segment.original_text}</bdi><br /></>}{segment.segment_text}</p>)}</div>}
             </div>
           ) : (
             <Empty title="Chưa có lịch sử" />

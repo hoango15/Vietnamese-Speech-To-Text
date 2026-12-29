@@ -93,7 +93,9 @@ export function JobCard({ job, canEdit, onComplete, onChange, onResults, polling
       </div>
       {audio && <div className="job-timing">
         <span>Âm thanh đã nhận dạng</span>
-        <strong>{time(audio.processed_audio_ms).replace(/^00:/, "")} / {time(audio.total_audio_ms).replace(/^00:/, "")}</strong>
+        <strong>{time(audio.processed_audio_ms).replace(/^00:/, "")} / {time(audio.total_audio_ms).replace(/^00:/, "")}
+          {audio.total_audio_ms > 0 && ` · ${Math.floor(100 * audio.processed_audio_ms / audio.total_audio_ms)}%`}
+        </strong>
       </div>}
       {["QUEUED", "RUNNING"].includes(value.job_status_code) && <p className="job-progress-hint">
         Cập nhật mỗi 2 giây. % tăng khi hoàn tất giai đoạn hoặc phần âm thanh.

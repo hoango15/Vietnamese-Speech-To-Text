@@ -6,6 +6,7 @@ import { date } from "../../../shared/lib/format";
 import { Empty, ErrorBox, Loading, Modal } from "../../../shared/ui/components";
 import { useResource } from "../../../shared/hooks/useResource";
 import { useAction } from "../../../shared/hooks/useAction";
+import { useFilterList } from "../../../shared/ui/ListFilters";
 import "./ocr.css";
 
 export function OCREditor({ project, mediaId, reportDirty, reportBusy }: {
@@ -16,7 +17,7 @@ export function OCREditor({ project, mediaId, reportDirty, reportBusy }: {
 }) {
   const query = mediaId ? "?media_file_id=" + encodeURIComponent(mediaId) : "";
   const resource = useResource<OCR>(`/projects/${project.project_id}/ocr${query}`, true);
-  const versions = useResource<List<OCRVersion>>(`/projects/${project.project_id}/ocr/versions${query}`);
+  const versions = useFilterList<List<OCRVersion>>(`/projects/${project.project_id}/ocr/versions${query}`, [["text", "Nội dung"], ["created_at", "Ngày tạo", "date"]]);
   const [history, setHistory] = useState(false);
   const [value, setValue] = useState<OCR | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -66,6 +67,7 @@ export function OCREditor({ project, mediaId, reportDirty, reportBusy }: {
         <p className="small-text muted">{value.text.length.toLocaleString("vi-VN")} ký tự · Kiểm tra tên riêng và dấu tiếng Việt trước khi xuất.</p>
       </>}
       {history && <Modal title="Lịch sử văn bản OCR" onClose={() => setHistory(false)}>
+        {versions.filters}
         {versions.error ? <ErrorBox error={versions.error} retry={versions.reload} /> : versions.loading ? <Loading /> : versions.data?.items.length ? (
           <div className="ocr-versions">
             {versions.data.items.map(version => <details key={version.ocr_version_id}>

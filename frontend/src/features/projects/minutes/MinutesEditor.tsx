@@ -5,6 +5,7 @@ import type { Capabilities, List, Minutes, Project } from "../../../shared/types
 import { date } from "../../../shared/lib/format";
 import { Empty, ErrorBox, Loading, Modal } from "../../../shared/ui/components";
 import { useAction } from "../../../shared/hooks/useAction";
+import { useFilterList } from "../../../shared/ui/ListFilters";
 import { useNotice } from "../../../shared/ui/NoticeProvider";
 import { useResource } from "../../../shared/hooks/useResource";
 import { SourceLink } from "./SourceLink";
@@ -33,8 +34,9 @@ export function MinutesEditor({
       minutesId ? `/minutes/${encodeURIComponent(minutesId)}` : `/projects/${project.project_id}/minutes/latest${mediaId ? "?media_file_id=" + encodeURIComponent(mediaId) : ""}`,
       !minutesId,
     ),
-    history = useResource<List<Minutes>>(
+    history = useFilterList<List<Minutes>>(
       `/projects/${project.project_id}/minutes${mediaId ? "?media_file_id=" + encodeURIComponent(mediaId) : ""}`,
+      [["meeting_title", "Tên cuộc họp"], ["created_at", "Ngày tạo", "date"]],
     ),
     capabilities = useResource<Capabilities>("/system/capabilities"),
     [value, setValue] = useState<Minutes | null>(null),
@@ -484,6 +486,7 @@ export function MinutesEditor({
       )}
       {showHistory && (
         <Modal title="Lịch sử biên bản" onClose={() => setShowHistory(false)}>
+          {history.filters}
           {history.error ? (
             <ErrorBox error={history.error} retry={history.reload} />
           ) : history.loading ? (

@@ -1,3 +1,4 @@
+import { useFilterList } from "../../shared/ui/ListFilters";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Pencil, Plus, Search, Trash2, Users } from "lucide-react";
@@ -18,7 +19,6 @@ import {
 import { date } from "../../shared/lib/format";
 import { useAction } from "../../shared/hooks/useAction";
 import { useAuth } from "../auth/AuthProvider";
-import { useResource } from "../../shared/hooks/useResource";
 import { ProjectForm } from "./components/ProjectForm";
 import type { Company } from "../../shared/types";
 import { PaginatedSelect } from "../../shared/ui/PaginatedSelect";
@@ -44,15 +44,20 @@ export function ProjectsPage({ personal = false }: { personal?: boolean }) {
     requestedPage = Number(params.get("page") ?? 1),
     page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1,
     action = useAction();
+  const [searchDraft, setSearchDraft] = useState(q);
+  const composing = useRef(false);
+  useEffect(() => { if (!composing.current) setSearchDraft(q); }, [q]);
   function filter(key: string, value: string) {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value); else next.delete(key);
     if (key !== "page") next.set("page", "1");
-    setParams(next);
+    setParams(next, { replace: key === "q" });
   }
   function setPage(value: number) { filter("page", String(value)); }
-  const { data, error, loading, reload } = useResource<List<Project>>(
+  const { data, error, loading, reload, filters } = useFilterList<List<Project>>(
     `/projects?q=${encodeURIComponent(q)}&status=${encodeURIComponent(status)}&deleted=${deleted}&page=${page}&page_size=20${scope ? `&scope=${encodeURIComponent(scope)}` : ""}${personal ? "&owned=true" : ""}${projectType ? `&project_type=${encodeURIComponent(projectType)}` : ""}${companyId ? `&company_id=${encodeURIComponent(companyId)}` : ""}`,
+    [["owner_name", "Người quản lý"], ["language_code", "Mã ngôn ngữ"], ["member_count", "Số thành viên", 1], ["updated_at", "Cập nhật", "date"]],
+    () => setPage(1),
   );
   const projects = [...(data?.items ?? [])].sort((a, b) =>
     sort === "title"
@@ -74,7 +79,9 @@ export function ProjectsPage({ personal = false }: { personal?: boolean }) {
     <>
       <PageTitle
         title={deleted ? "Thùng rác dự án" : personal ? "Dự án cá nhân" : "Dự án"}
-        subtitle="Quản lý và cộng tác trên tất cả nội dung của bạn."
+        subtitle={deleted
+          ? "Dự án sẽ tự động bị xóa vĩnh viễn sau 15 ngày trong thùng rác."
+          : "Quản lý và cộng tác trên tất cả nội dung của bạn."}
       >
         {canCreateProject(user?.user_role_code ?? "") && (
           <button className="button" onClick={() => setModal(true)}>
@@ -96,9 +103,18 @@ export function ProjectsPage({ personal = false }: { personal?: boolean }) {
           <input
             aria-label="Tìm kiếm dự án"
             placeholder="Tìm theo tên dự án…"
-            value={q}
+            value={searchDraft}
+            onCompositionStart={() => { composing.current = true; }}
+            onCompositionEnd={(event) => {
+              composing.current = false;
+              const value = event.currentTarget.value;
+              setSearchDraft(value);
+              if (value !== q) filter("q", value);
+            }}
             onChange={(event) => {
-              filter("q", event.target.value);
+              const value = event.currentTarget.value;
+              setSearchDraft(value);
+              if (!composing.current && value !== q) filter("q", value);
             }}
           />
         </div>
@@ -141,6 +157,7 @@ export function ProjectsPage({ personal = false }: { personal?: boolean }) {
           {deleted ? "Về dự án" : "Thùng rác"}
         </button>
       </div>
+      {filters}
       {error ? (
         <ErrorBox error={error} retry={reload} />
       ) : loading ? (

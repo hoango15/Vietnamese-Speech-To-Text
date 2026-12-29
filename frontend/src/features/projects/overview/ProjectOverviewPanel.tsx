@@ -1,3 +1,4 @@
+import { useFilters } from "../../../shared/ui/ListFilters";
 import { Link, useSearchParams } from "react-router-dom";
 import { Activity, ArrowRight, Clock3, FileAudio, FolderOpen, RefreshCw, ShieldCheck, Users } from "lucide-react";
 import type { Audit, Job, List, Media, Member, Project } from "../../../shared/types";
@@ -23,7 +24,8 @@ export function ProjectOverviewPanel({ project, media }: { project: Project; med
   const current = media.find(file => file.media_file_id === params.get("media") && file.media_kind_code.startsWith("ORIGINAL_"))
     ?? media.find(file => file.is_current && file.media_kind_code.startsWith("ORIGINAL_"));
   const sourceVersions = media.filter(file => file.media_kind_code.startsWith("ORIGINAL_"));
-  const entries = activity.data?.items.filter(item => item.entity_name === "project" && item.entity_id === project.project_id).slice(0, 8) ?? [];
+  const view = useFilters([["action_name full_name", "Thao tác hoặc người thực hiện"], ["occurred_at", "Ngày hoạt động", "date"]]);
+  const entries = activity.data?.items.filter(item => item.entity_name === "project" && item.entity_id === project.project_id).filter(view.matches).slice(0, view.filtering ? undefined : 8) ?? [];
   const refreshing = jobs.loading || members.loading || activity.loading;
   return <div className="project-overview">
     <div className="overview-toolbar"><div><h2>Không gian dự án</h2><p className="muted">Theo dõi nguồn nội dung, thành viên và những cập nhật gần đây.</p></div>
@@ -52,6 +54,7 @@ export function ProjectOverviewPanel({ project, media }: { project: Project; med
         </section>
         <section className="card overview-card">
           <div className="section-heading"><div><h2>Dự án đã làm gì?</h2><p className="muted">Hoạt động gần đây trong dự án này.</p></div><Activity size={19} /></div>
+          {view.filters}
           {activity.error ? <ErrorBox error={activity.error} retry={activity.reload} /> : activity.loading ? <Loading />
             : entries.length ? <ol className="overview-timeline">{entries.map(item => <li key={item.audit_log_id}>
               <div className="timeline-dot"><Activity size={14} /></div><div><h3>{actions[item.action_name] ?? item.action_name}</h3><p>{item.full_name || "Hệ thống"}</p><small>{date(item.occurred_at)}</small></div>

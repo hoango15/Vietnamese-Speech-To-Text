@@ -1,8 +1,8 @@
+import { useFilterList } from "../../../shared/ui/ListFilters";
 import { useId, useState, type RefObject } from "react";
 import { BookmarkPlus, Pencil, Trash2 } from "lucide-react";
 import { api } from "../../../shared/api/client";
 import { useAction } from "../../../shared/hooks/useAction";
-import { useResource } from "../../../shared/hooks/useResource";
 import { time } from "../../../shared/lib/format";
 import { Empty, ErrorBox, Loading } from "../../../shared/ui/components";
 import type { List, Media } from "../../../shared/types";
@@ -22,7 +22,7 @@ export function BookmarksPanel({ media, mediaRef, ready }: {
   ready: boolean;
 }) {
   const path = `/projects/${media.project_id}/bookmarks`;
-  const resource = useResource<List<Bookmark>>(`${path}?media_file_id=${encodeURIComponent(media.media_file_id)}`), action = useAction();
+  const resource = useFilterList<List<Bookmark>>(`${path}?media_file_id=${encodeURIComponent(media.media_file_id)}`, [["note", "Ghi chú"], ["timestamp_ms", "Vị trí (giây)", 1000]]), action = useAction();
   const [draft, setDraft] = useState<Draft | null>(null), [error, setError] = useState("");
   const id = useId();
   const maximum = media.duration_ms == null ? 2147483647 : Math.min(media.duration_ms, 2147483647);
@@ -69,6 +69,7 @@ export function BookmarksPanel({ media, mediaRef, ready }: {
         <button type="button" className="button secondary small" disabled={action.busy} onClick={() => { setDraft(null); setError(""); }}>Hủy</button>
       </div>
     </form>}
+    {resource.filters}
     {resource.loading ? <Loading /> : resource.error ? <ErrorBox error={resource.error} retry={resource.reload} />
       : items.length ? <ul className="bookmark-list">
         {items.map(item => <li key={item.bookmark_id}>

@@ -3,15 +3,16 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
+import { api } from "../../../shared/api/client";
 import { TranscriptEditor } from "./TranscriptEditor";
 import type { Project, Transcript, TranscriptVersion } from "../../../shared/types";
 import { NoticeProvider } from "../../../shared/ui/NoticeProvider";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 let root: ReturnType<typeof createRoot>;
-afterEach(async () => { if (root) await act(() => root.unmount()); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
+afterEach(async () => { if (root) await act(() => root.unmount()); document.body.innerHTML = ""; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-async function mount(options: { grammar?: boolean; canEdit?: boolean; response?: Promise<Response>; saveResponse?: Promise<Response>; mediaId?: string; versions?: TranscriptVersion[] } = {}) {
+async function mount(options: { grammar?: boolean; textProvider?: "local" | "colab"; canEdit?: boolean; response?: Promise<Response>; saveResponse?: Promise<Response>; mediaId?: string; versions?: TranscriptVersion[] } = {}) {
   const project = { project_id: "p1", can_edit: options.canEdit ?? true } as Project;
   const transcript: Transcript = { transcript_id: "t1", project_id: "p1", revision: 1, version_no: 1,
     speakers: [{ speaker_id: "sp1", speaker_label: "Speaker 1", display_name: "An", color_hex: "#0d9488" }],
@@ -28,7 +29,7 @@ async function mount(options: { grammar?: boolean; canEdit?: boolean; response?:
     if (url.split("?")[0] === "/api/projects/p1/transcripts") return Response.json({ items: options.versions ?? [], total: options.versions?.length ?? 0 });
     if (url === "/api/transcripts/legacy") return Response.json({...transcript, media_file_id:null, segments:[{...transcript.segments[0],segment_text:"Legacy content"}]});
     if (url === "/api/system/capabilities") return Response.json({ asr: true, ocr: true, diarization: false, llm: true,
-      grammar: options.grammar ?? true, asr_model: "base", asr_provider: "local", text_provider: "colab", max_upload_bytes: 100000 });
+      grammar: options.grammar ?? true, asr_model: "base", asr_provider: "local", text_provider: options.textProvider ?? "colab", max_upload_bytes: 100000 });
     return Response.json({ detail: "Unexpected test request" }, { status: 404 });
   });
   const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
@@ -126,4 +127,31 @@ it("labels unbound history and previews it without restoring or replacing select
  await act(async()=>[...host.querySelectorAll("button")].find(b=>b.textContent?.trim()==="Xem")!.click());
  expect(host.textContent).toContain("Legacy content");expect(writes).toEqual([]);
  expect(host.querySelector<HTMLTextAreaElement>("#segment-0")!.value).toBe("xin chao");
+});
+
+it("downloads saved transcript txt, highlights search matches, and labels local punctuation cleanup", async () => {
+  const download = vi.spyOn(api, "download").mockResolvedValue(undefined);
+  const { host } = await mount({ textProvider: "local", response: Promise.resolve(Response.json({ text: "xin chao" })) });
+  const downloadButton = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Tải bản ghi"))!;
+  expect(downloadButton.disabled).toBe(false);
+  await act(async () => downloadButton.click());
+  expect(download).toHaveBeenCalledWith("/transcripts/t1/download", "ban-ghi-v1.txt");
+  const fix = host.querySelector<HTMLButtonElement>('[aria-label="Chỉnh dấu câu đoạn 1"]');
+  expect(fix).toBeTruthy();
+  await act(async () => fix!.click());
+  expect(downloadButton.disabled).toBe(false);
+  const segment = host.querySelector<HTMLTextAreaElement>("#segment-0")!;
+  const search = host.querySelector<HTMLInputElement>('[aria-label="Tìm trong bản ghi"]')!;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(segment, "Chào. CHÀO.");
+    segment.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "chào.");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect([...host.querySelectorAll("mark")].map(mark => mark.textContent?.trim())).toEqual(["Chào.", "CHÀO."]);
+  expect(host.querySelector(".segment-match-count")?.textContent?.trim()).toBe("1/2");
+  await act(() => host.querySelector<HTMLButtonElement>('[aria-label="Kết quả tiếp theo"]')!.click());
+  expect(host.querySelector(".segment-match-count")?.textContent?.trim()).toBe("2/2");
 });

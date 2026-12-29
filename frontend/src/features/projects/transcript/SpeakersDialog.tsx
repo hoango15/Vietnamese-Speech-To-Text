@@ -1,3 +1,4 @@
+import { useFilters } from "../../../shared/ui/ListFilters";
 import { useEffect, useState } from "react";
 import { Pencil, Trash2 } from "lucide-react";
 import { api } from "../../../shared/api/client";
@@ -21,6 +22,7 @@ export function SpeakersDialog({
   onChange: (speakers: Speaker[]) => void;
   onReassign: (source: string, target: string | null) => void;
 }) {
+  const view = useFilters([["display_name speaker_label", "Tên hoặc nhãn người nói"]]);
   const resource = useResource<List<Speaker>>(
       `/projects/${project.project_id}/speakers${mediaId ? "?media_file_id=" + encodeURIComponent(mediaId) : ""}`,
     ),
@@ -35,13 +37,14 @@ export function SpeakersDialog({
       <p className="muted">
         Đặt tên, màu sắc và gộp người nói. Các thay đổi áp dụng ngay.
       </p>
+      {view.filters}
       {resource.error ? (
         <ErrorBox error={resource.error} retry={resource.reload} />
       ) : resource.loading ? (
         <Loading />
       ) : (
         <div className="speaker-list">
-          {resource.data?.items.map((speaker) => (
+          {resource.data?.items.filter(view.matches).map((speaker) => (
             <div className="speaker-item" key={speaker.speaker_id}>
               <div className="speaker-name">
                 <i style={{ background: speaker.color_hex }} />

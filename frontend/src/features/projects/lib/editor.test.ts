@@ -4,6 +4,7 @@ import {
   mergeSegments,
   validateSegments,
   reassignSpeaker,
+  readingHint,
 } from "./editor";
 
 const segment = {
@@ -61,4 +62,15 @@ it("preserves unsaved text when a speaker is merged or deleted", () => {
     speaker_id: null,
   });
   expect(draft[0].speaker_id).toBe("p1");
+});
+it("preserves original text source IDs, tolerates unchanged saved overlaps, and hints fast captions", () => {
+  const translated = { ...segment, original_text: "Hello everyone" };
+  const [, second] = splitSegment(translated);
+  expect(second.source_ids).toEqual(["s1"]);
+  const merged = mergeSegments(translated, { ...segment, segment_id: "s2", start_ms: 5000, end_ms: 7000, segment_text: "Cảm ơn", original_text: "Thank you" });
+  expect(merged.original_text).toBe("Hello everyone Thank you");
+  expect(merged.source_ids).toEqual(["s1", "s2"]);
+  const overlapping = [segment, { ...segment, segment_id: "s2", start_ms: 4000, end_ms: 6000 }];
+  expect(validateSegments(overlapping, overlapping)).toBe("");
+  expect(readingHint({ ...segment, start_ms: 0, end_ms: 1000, segment_text: "Một câu phụ đề rất dài vượt quá tốc độ đọc thông thường." })).toContain("Phụ đề đọc nhanh");
 });

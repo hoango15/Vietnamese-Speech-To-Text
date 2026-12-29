@@ -110,6 +110,7 @@ export interface Job {
 
 export interface Segment {
   segment_id?: string;
+  source_ids?: string[];
   segment_no?: number;
   start_ms: number;
   end_ms: number;
@@ -130,6 +131,7 @@ export interface Speaker {
 
 export interface Transcript {
   media_file_id?: string | null;
+  language_code?: string | null;
   transcript_id: string;
   project_id: string;
   version_no: number;
