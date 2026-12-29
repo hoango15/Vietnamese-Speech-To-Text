@@ -83,7 +83,7 @@ export class RecordingSession {
     stream.getTracks().forEach(track => this.keepTrack(track));
     return true;
   }
-  private async meetingStream() {
+  private async meetingStream(mix: AudioContext | undefined) {
     let tab: MediaStream;
     try {
       tab = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: "browser" }, audio: true });
@@ -100,7 +100,26 @@ export class RecordingSession {
     const [audio] = tab.getAudioTracks();
     if (!audio) throw new Error("Chọn tab cuộc họp và bật Chia sẻ âm thanh của thẻ.");
     const tabAudio = new MediaStream([audio]);
-    return tabAudio;
+    if (!mix) return tabAudio;
+    let mic: MediaStream | undefined;
+    try {
+      mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!this.acceptStream(mic)) return;
+      if (mix.state !== "running") throw new Error("Audio mixer is unavailable");
+      const destination = mix.createMediaStreamDestination();
+      mix.createMediaStreamSource(tabAudio).connect(destination);
+      mix.createMediaStreamSource(mic).connect(destination);
+      return destination.stream;
+    } catch {
+      if (this.disposed || !this.requesting()) return;
+      mic?.getTracks().forEach(track => {
+        track.onended = null;
+        this.tracks.delete(track);
+        track.stop();
+      });
+      this.update({ sourceNotice: "Không thu được micro của bạn. Bản thu tiếp tục với âm thanh từ tab cuộc họp." });
+      return tabAudio;
+    }
   }
   async start() {
     if (this.disposed || this.state.phase !== "idle") return;
@@ -113,7 +132,15 @@ export class RecordingSession {
     try {
       let stream: MediaStream | undefined;
       if (this.source.kind === "meeting") {
-        stream = await this.meetingStream();
+        if (this.source.microphone) {
+          try {
+            this.audioContext = new AudioContext();
+            void this.audioContext.resume().catch(() => {});
+          } catch {
+            this.update({ sourceNotice: "Trình duyệt không hỗ trợ trộn micro. Bản thu sẽ dùng âm thanh từ tab cuộc họp." });
+          }
+        }
+        stream = await this.meetingStream(this.audioContext);
         if (!stream || !this.acceptStream(stream)) return;
         this.meetingTrack = stream.getAudioTracks()[0];
       } else {

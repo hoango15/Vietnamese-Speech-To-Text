@@ -63,7 +63,9 @@ export function RecordingPanel({ onSelect, onDiscard, onDirty, onActive, maxByte
     {!supported && !meetingSupported && <p role="status">Dùng trình duyệt hỗ trợ thu âm trên localhost hoặc HTTPS.</p>}
     {state.phase === "idle" && meetingSupported && <>
       <p className="small-text muted">Với Meet, Teams hoặc Zoom trên web, chọn tab cuộc họp và bật chia sẻ âm thanh. Hãy thông báo cho người tham gia trước khi thu.</p>
-
+      <label className="checkbox-label"><input type="checkbox" checked={includeMicrophone}
+        disabled={disabled || typeof navigator.mediaDevices.getUserMedia !== "function" || typeof AudioContext !== "function"}
+        onChange={event => setIncludeMicrophone(event.target.checked)} /> Thu thêm micro của tôi khi ghi cuộc họp</label>
     </>}
     <div className="row-actions">
       {state.phase === "idle" ? <>

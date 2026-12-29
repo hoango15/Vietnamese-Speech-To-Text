@@ -52,6 +52,33 @@ it("rejects a shared tab with no audio and releases its video track", async () =
   expect(video.stop).toHaveBeenCalledOnce();
   expect(browser.Recorder.instances).toHaveLength(0);
 });
+it("keeps recording the tab when optional microphone access is denied", async () => {
+  const browser = browserRecording(), { current, state } = session(100000, true, true);
+  const audio = { stop: vi.fn(), onended: null };
+  const video = { stop: vi.fn(), onended: null, getSettings: () => ({ displaySurface: "browser" }) };
+  browser.microphone.mockRejectedValue(new DOMException("denied", "NotAllowedError"));
+  vi.stubGlobal("navigator", { userAgent: "Chrome/135.0.0.0", mediaDevices: {
+    getUserMedia: browser.microphone,
+    getDisplayMedia: vi.fn().mockResolvedValue({
+      getTracks: () => [audio, video], getAudioTracks: () => [audio], getVideoTracks: () => [video],
+    }),
+  } });
+  vi.stubGlobal("AudioContext", class {
+    resume() { return Promise.resolve(); }
+    close() { return Promise.resolve(); }
+  });
+  vi.stubGlobal("MediaStream", class {
+    constructor(private tracks: unknown[]) {}
+    getTracks() { return this.tracks; }
+    getAudioTracks() { return this.tracks; }
+  });
+  await current.start();
+  expect(state().phase).toBe("recording");
+  expect(state().sourceNotice).toContain("Không thu được micro");
+  expect(browser.Speech.instances[0].start).toHaveBeenCalledWith(audio);
+  current.stop();
+  expect(state().file?.size).toBeGreaterThan(0);
+});
 it("replaces interim results, deduplicates finals and retains them across speech sessions", async () => {
   vi.useFakeTimers();
   const browser = browserRecording(), { current, state } = session();
