@@ -1,0 +1,6 @@
+.list-filters { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-block:10px; min-width:0; grid-column:1/-1 }
+.list-filters .filter-fields { display:flex; align-items:end; gap:12px; flex-wrap:wrap; width:100%; padding:14px; border:1px solid #8295ab40; border-radius:14px; background:#8295ab09 }
+.filter-fields label { flex:1 1 154px; min-width:0; display:grid; gap:6px; font-size:13px; font-weight:600 }
+.filter-fields :is(input,select) { width:100%; min-width:0; min-height:38px; border-radius:9px }
+.filter-fields [role=alert] { width:100%; color:#b42338 }
+.list-filters [aria-expanded=true] { box-shadow:inset 0 0 0 1px currentColor }

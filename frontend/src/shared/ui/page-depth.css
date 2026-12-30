@@ -1,0 +1,69 @@
+/* Light surfaces and static depth for overview and account pages. */
+.page-depth {
+  --depth-accent: #227b6b;
+  --depth-border: #d9e7e3;
+  --depth-shadow: 0 2px 4px #253b4010, 0 12px 26px -17px #244b4770;
+}
+.page-depth[data-role="ADMIN"] { --depth-accent: #536099; }
+.page-depth[data-role="COMPANY_OWNER"] { --depth-accent: #27687c; }
+.page-depth .page-heading h1 { letter-spacing: -.035em; }
+.page-depth :is(.dashboard-hero, .profile-overview .profile-preview, .console-banner, .company-details) {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  border: 1px solid var(--depth-border);
+  border-radius: 18px;
+  background:
+    radial-gradient(ellipse at 100% 10%, #c9e9dd 0, transparent 58%),
+    linear-gradient(140deg, #fff 0%, #f0f8f4 64%, #deefe8 100%);
+  box-shadow: inset 0 1px 0 #fff, var(--depth-shadow);
+}
+.page-depth .dashboard-hero h2,
+.page-depth .profile-overview .profile-preview strong { color: #173d37; }
+.page-depth .dashboard-hero p { color: #3f6157; }
+.page-depth :is(.dashboard-library-link, .settings-card .section-heading > svg) { color: var(--depth-accent); }
+.page-depth .console-banner { min-height: 138px; }
+.depth-wave {
+  position: absolute;
+  z-index: -1;
+  inset: 22% 5% 22% auto;
+  display: flex;
+  align-items: center;
+  gap: clamp(4px, .65vw, 9px);
+  opacity: .66;
+  transform: perspective(430px) rotateY(-15deg) rotateZ(-7deg);
+  pointer-events: none;
+  mask-image: linear-gradient(to right, transparent, black 28%);
+}
+.depth-wave i {
+  width: clamp(5px, .8vw, 11px);
+  border-radius: 10px;
+  background: linear-gradient(90deg, #d4f0e6, #65b49f 66%, #448e7e);
+  box-shadow: inset 1px 1px 1px #ffffffb3, 3px 5px 8px #38726b3a;
+}
+.page-depth :is(.card, .stat-card, .project-card) {
+  box-shadow: inset 0 1px 0 #fff, var(--depth-shadow);
+}
+.page-depth :is(a.stat-card, .project-card):hover {
+  box-shadow: 0 4px 9px #224e4216, 0 17px 28px -16px #285c5080;
+}
+.page-depth .stat-icon {
+  border: 1px solid #ffffff95;
+  box-shadow: inset 0 1px 2px #ffffffa0, 0 3px 6px #284a471c;
+}
+.page-depth .wallet-overview {
+  box-shadow: inset 0 1px 0 #ffffff37, 0 14px 25px -16px #153944a8;
+}
+.depth-profile .profile-preview > .avatar {
+  flex-shrink: 0;
+  border: 1px solid #f3fcf9;
+  box-shadow: inset 0 1px 0 #ffffffbb, 0 6px 10px #1e61532b;
+}
+.depth-profile .profile-preview > .depth-wave { flex-direction: row; }
+.depth-admin .console-chart-track span {
+  background: linear-gradient(90deg, #79b7ad, #4b9186 68%, #377e73);
+  box-shadow: inset 1px 0 0 #ffffff8a, 3px 0 7px #58837725;
+}
+@media (max-width: 650px) {
+  .depth-wave { opacity: .32; right: 0; }
+}

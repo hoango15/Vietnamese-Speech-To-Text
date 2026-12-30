@@ -1,0 +1,91 @@
+.app .sidebar { background: linear-gradient(160deg, #f2faf7 0, #fff 31%); border-right-color: #e0ebe8; }
+.app .sidebar .brand { padding-inline: 8px; }
+.app .sidebar .brand-icon { flex-shrink: 0; background: linear-gradient(145deg, #207d6d, #10564d); }
+.app .sidebar-group:first-of-type { margin-top: 16px; }
+.app .sidebar .nav-caption { margin: 16px 10px 6px; font-size: 10px; letter-spacing: .07em; text-transform: uppercase; }
+.app .sidebar nav { gap: 3px; }
+.app .sidebar nav a { min-height: 37px; padding: 7px 9px; gap: 10px; border-radius: 10px; font-size: 12px; }
+.app .sidebar nav a svg { width: 18px; height: 18px; }
+.app .sidebar nav a.active { background: #dff3ed; color: #135b4f; }
+.app .sidebar nav a.active::before { left: 0; top: 50%; transform: translateY(-50%); height: 15px; }
+.app .sidebar nav a:focus-visible { outline: 2px solid #2f8b79; outline-offset: -2px; }
+.app .sidebar-bottom { padding-top: 16px; }
+.sidebar-profile { display: flex; flex: 1; flex-direction: column; gap: 5px; min-width: 0; }
+.sidebar-profile strong { font-size: 12px; overflow-wrap: anywhere; }
+.sidebar-profile small { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.sidebar-profile:hover strong { color: var(--teal); }
+.sidebar-profile strong { white-space: normal; }
+.sidebar-profile small { white-space: nowrap; }
+.topbar-create { white-space: nowrap; padding: 9px 13px; }
+.app-main, .content, .page-heading > div, .section-heading > div { min-width: 0; }
+.page-heading > div:first-child, .toast > span, .export-item strong, .member-row strong { overflow-wrap: anywhere; }
+.heading-actions { flex-wrap: wrap; max-width: 100%; }
+.table-wrap { max-width: 100%; }
+.stat-card > div:first-child { min-width: 0; }
+.stat-value { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.modal .toast { margin: 0; }
+.admin-projects-link { margin: -8px 0 20px; }
+@media (max-width: 650px) {
+  .topbar-create { padding: 9px; }
+  .topbar-create span { display: none; }
+}
+@media (max-width: 760px) {
+  .skip-link { left: 12px; }
+  .topbar { gap: 8px; }
+  input, select, textarea, .segment > textarea, .timestamp-inputs input { font-size: 16px; }
+  .panel-header p, .panel > .section-heading p, .editor-footer > span,
+  .member-row small, .member-row strong, .segment-number, .pagination { font-size: 11px; }
+  .icon-button, .segment-actions .icon-button, .export-item .icon-button { min-width: 36px; min-height: 36px; }
+}
+
+.workspace-footer {
+  margin-top: auto;
+  padding: 28px clamp(18px, 4vw, 48px) 24px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.workspace-footer :is(.footer-top, .footer-bottom, nav) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+}
+.workspace-footer strong { font-size: 18px; color: var(--teal); }
+.workspace-footer p { margin: 4px 0 0; }
+.workspace-footer nav { justify-content: flex-start; }
+.workspace-footer nav a { font-weight: 600; color: var(--heading); }
+.workspace-footer nav a:hover { color: var(--teal); text-decoration: underline; }
+.workspace-footer .footer-bottom { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+@media (max-width: 640px) {
+  .workspace-footer :is(.footer-top, .footer-bottom) { flex-direction: column; align-items: flex-start; }
+}
+
+.app .topbar .nav-toggle { flex-shrink: 0; color: var(--season-accent, var(--teal)); }
+.app.nav-collapsed { --rail-width: 76px; }
+.app.nav-collapsed .app-main {
+  margin-left: var(--rail-width);
+  width: calc(100% - var(--rail-width));
+}
+.app.nav-collapsed .sidebar {
+  width: var(--rail-width);
+  padding: 20px 8px 0;
+  scrollbar-width: thin;
+}
+.app.nav-collapsed .sidebar :is(.brand, nav a) {
+  padding-inline: 0;
+  justify-content: center;
+}
+.app.nav-collapsed .sidebar nav a { min-height: 40px; }
+.app.nav-collapsed .sidebar .nav-caption { display: none; }
+.app.nav-collapsed .sidebar-group + .sidebar-group,
+.app.nav-collapsed .sidebar > nav {
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.app.nav-collapsed .sidebar-bottom { padding-top: 8px; }
+.app.nav-collapsed .sidebar-user { flex-direction: column; padding: 12px 0; }
+.app.nav-collapsed .sidebar-user .icon-button { width: 36px; }

@@ -1,0 +1,16 @@
+.transcript-search-form { display: flex; gap: 12px; margin-bottom: 24px; }
+.transcript-search-form .search-field { flex: 1; min-width: 0; }
+.transcript-search-results { min-width: 0; }
+.transcript-search-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.transcript-search-result { display: block; padding: 22px; border: 1px solid var(--border); border-radius: 12px; background: white; transition: border-color 0.15s, background 0.15s; }
+.transcript-search-result:hover { border-color: #9ed8d2; background: #fbfefd; }
+.transcript-search-result-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.transcript-search-result-heading h2 { min-width: 0; }
+.transcript-search-time { flex-shrink: 0; color: var(--teal); font-size: 12px; font-weight: 600; }
+.transcript-search-snippet { margin: 12px 0 8px; white-space: pre-wrap; }
+.transcript-search-snippet mark { background: #fff18a; color: #241c00; border-radius: 2px; }
+@media (max-width: 650px) {
+  .transcript-search-form { flex-direction: column; }
+  .transcript-search-result { padding: 16px; }
+  .transcript-search-result-heading { flex-direction: column; gap: 8px; }
+}

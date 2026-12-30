@@ -1,0 +1,7 @@
+.job-card p { overflow-wrap: anywhere; }
+.job-top { flex-wrap: wrap; }
+.jobs-panel .toolbar { flex-wrap: wrap; }
+.jobs-panel .toolbar input { flex: 1; min-width: 160px; }
+@media (prefers-reduced-motion: reduce) {
+  .job-card .progress > span { transition: none; }
+}
