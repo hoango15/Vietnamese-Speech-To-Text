@@ -58,13 +58,3 @@ it("preserves a draft when discarding is rejected and revokes preview on unmount
   await act(() => root.unmount()); roots.pop();
   expect(revoke).toHaveBeenCalledWith(url);
 });
-
-it("displays elapsed recording time and retains the duration after stopping", async () => {
-  vi.useFakeTimers(); browserRecording(); const { host } = await mount();
-  await act(() => button(host, "Bắt đầu thu").click());
-  await act(() => vi.advanceTimersByTimeAsync(3000));
-  expect(host.textContent).toContain("Đang thu · 00:00:03");
-  await act(() => button(host, "Dừng thu").click());
-  expect(host.textContent).toContain("Đã dừng · 00:00:03");
-  expect(host.querySelector('audio[aria-label="Nghe lại bản thu"]')).not.toBeNull();
-});

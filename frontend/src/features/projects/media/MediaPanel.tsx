@@ -1,54 +1,75 @@
+import { useFilters } from "../../../shared/ui/ListFilters";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { ArrowDownToLine, Play, RotateCw, Trash2, UploadCloud } from "lucide-react";
 import { api } from "../../../shared/api/client";
-import { message } from "../../../shared/lib/errors";
 import type { Media, Project } from "../../../shared/types";
 import { bytes, date, time } from "../../../shared/lib/format";
 import { ErrorBox, Loading } from "../../../shared/ui/components";
-import { ProcessPanel } from "./ProcessPanel";
+import { message } from "../../../shared/lib/errors";
 import { useAction } from "../../../shared/hooks/useAction";
+import { UploadPanel } from "./UploadPanel";
+import { ProcessPanel } from "./ProcessPanel";
 import { BookmarksPanel } from "../bookmarks/BookmarksPanel";
 
-export function MediaPanel({ project, media, loading, error, reload, disabled = false, onProcessed, mediaRef }: {
+export function MediaPanel({
+  project,
+  selectedId,
+  onSelect,
+  media,
+  loading,
+  error,
+  reload,
+  mediaRef,
+  seekTarget,
+  canChangeSource,
+  onUploading,
+  onProcessed,
+  onStarted,
+  onRecordingDirty,
+  disabled = false,
+}: {
   project: Project;
+  selectedId?: string;
+  onSelect?: (id: string) => void;
   media: Media[];
   loading: boolean;
   error: string;
   reload: () => void;
+  mediaRef: RefObject<HTMLVideoElement | HTMLAudioElement | null>;
+  seekTarget?: { mediaId: string; atMs: number; key: string };
+  canChangeSource: () => boolean;
+  onUploading: (busy: boolean) => void;
+  onProcessed: () => void;
+  onStarted?: () => void;
+  onRecordingDirty?: (dirty: boolean) => void;
   disabled?: boolean;
-  onProcessed?: () => void;
-  mediaRef?: RefObject<HTMLVideoElement | HTMLAudioElement | null>;
 }) {
-  const [params, setParams] = useSearchParams();
-  const ownMediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
-  const playerRef = mediaRef ?? ownMediaRef;
-  const [readyMedia, setReadyMedia] = useState<string | null>(null);
-  const selected = params.get("media") ?? "";
-  const [source, setSource] = useState<{ id: string; url: string } | null>(null),
+  const [, setParams] = useSearchParams();
+  const location = useLocation(), deleteVersion = useRef(0);
+  const view = useFilters([["file_name","Tên tệp"],["file_size_bytes","Dung lượng (MiB)",1048576],["created_at","Ngày tạo","date"]]);
+  const [selected, setSelected] = useState(""),
+    [source, setSource] = useState<{ id: string; url: string } | null>(null),
     [blobLoading, setBlobLoading] = useState(false),
     [blobError, setBlobError] = useState(""),
     [attempt, setAttempt] = useState(0),
     [rotation, setRotation] = useState(0),
     action = useAction();
-  const sources = media.filter(item => item.media_kind_code.startsWith("ORIGINAL_"));
-  const current = selected ? sources.find(item => item.media_file_id === selected)
-    : sources.find(item => item.is_current) ?? sources[0];
+  const current =
+    media.find((item) => item.media_file_id === (selectedId ?? selected)) ??
+    media.find(
+      (item) => item.is_current && item.media_kind_code.startsWith("ORIGINAL_"),
+    );
   const url = source?.id === current?.media_file_id ? source?.url : "";
-  const timestamp = params.get("t");
+  const targetCurrent = media.some(item => item.media_file_id === seekTarget?.mediaId
+    && item.media_kind_code.startsWith("ORIGINAL_"));
+  useEffect(() => () => { deleteVersion.current++; }, [location.key, current?.media_file_id]);
   useEffect(() => {
-    const ms = timestamp?.trim() ? Number(timestamp) : NaN;
-    if (playerRef.current && readyMedia === current?.media_file_id && !loading && !error && Number.isFinite(ms) && ms >= 0) {
-      playerRef.current.currentTime = ms / 1000;
-    }
-  }, [timestamp, readyMedia, current?.media_file_id, loading, error, playerRef]);
-  useEffect(() => {
-    if (loading || error) setReadyMedia(null);
-  }, [loading, error]);
+    if (seekTarget && targetCurrent) setSelected(seekTarget.mediaId);
+  }, [seekTarget?.key, seekTarget?.mediaId, targetCurrent]);
   useEffect(() => {
     setSource(null);
     setBlobError("");
-    setReadyMedia(null);
     setRotation(0);
     if (!current) return;
     const controller = new AbortController();
@@ -84,17 +105,56 @@ export function MediaPanel({ project, media, loading, error, reload, disabled = 
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [current?.media_file_id, attempt]);
-  return <div className="card media-card" id="source-player">
-    <div className="section-heading"><h2>Nội dung nguồn</h2><span className="badge">{project.language_code.toUpperCase()}</span></div>
-    {loading ? <Loading /> : error ? <ErrorBox error={error} retry={reload} /> : !current ? <div className="source-empty">
-      <UploadCloud size={32} /><p>Thêm tệp để bắt đầu</p><small>Video, âm thanh hoặc hình ảnh</small>
-    </div> : <>
-      <select className="media-select" aria-label="Chọn tệp xem trước" disabled={disabled || action.busy} value={current.media_file_id} onChange={event => {
-        const id = event.target.value;
-        setParams(previous => { const next = new URLSearchParams(previous); next.set("media", id); next.delete("minutes"); return next; });
-      }}>
-        {sources.map(item => <option value={item.media_file_id} key={item.media_file_id}>{item.file_name}</option>)}
-      </select>
+  useEffect(() => {
+    const element = mediaRef.current;
+    if (!element || !url || !seekTarget || !targetCurrent || current?.media_file_id !== seekTarget.mediaId) return;
+    const seek = () => {
+      const seconds = seekTarget.atMs / 1000;
+      element.currentTime = Number.isFinite(element.duration) ? Math.min(seconds, Math.max(0, element.duration)) : seconds;
+      element.focus();
+    };
+    if (element.readyState >= 1) seek();
+    element.addEventListener("loadedmetadata", seek);
+    return () => element.removeEventListener("loadedmetadata", seek);
+  }, [url, loading, blobLoading, current?.media_file_id, seekTarget?.key, seekTarget?.mediaId, seekTarget?.atMs, targetCurrent, mediaRef]);
+  return (
+    <>
+      <div className="card media-card" id="source-player">
+        <div className="section-heading">
+          <h2>Nội dung nguồn</h2>
+          <span className="badge">{project.language_code.toUpperCase()}</span>
+        </div>
+        {seekTarget && !loading && !error && !targetCurrent && <ErrorBox error="Nguồn của kết quả tìm kiếm không còn hiện hành. Hãy tìm kiếm lại để mở nội dung mới nhất." />}
+        {loading ? (
+          <Loading />
+        ) : error ? (
+          <ErrorBox error={error} retry={reload} />
+        ) : !media.length ? (
+          <div className="source-empty">
+            <UploadCloud size={32} />
+            <p>Thêm tệp để bắt đầu</p>
+            <small>Video, âm thanh hoặc hình ảnh</small>
+          </div>
+        ) : (
+          <>
+            {media.length > 1 && view.filters}
+      <select
+              className="media-select"
+              aria-label="Chọn tệp xem trước"
+              disabled={disabled || action.busy}
+              value={current?.media_file_id ?? ""}
+              onChange={(event) => {
+                if (onSelect) onSelect(event.target.value);
+                else if (canChangeSource()) setSelected(event.target.value);
+              }}
+            >
+              {media.filter(item => item.media_kind_code.startsWith("ORIGINAL_") && (item === current || view.matches(item))).map((item) => (
+                <option value={item.media_file_id} key={item.media_file_id}>
+                  {item.is_current ? "● " : ""}
+                  {item.file_name}
+                </option>
+              ))}
+            </select>
             {blobLoading ? (
               <Loading />
             ) : blobError ? (
@@ -118,16 +178,13 @@ export function MediaPanel({ project, media, loading, error, reload, disabled = 
                   </>
                 ) : current.mime_type.startsWith("video/") ? (
                   <video
-                    key={current.media_file_id}
-                    ref={element => { playerRef.current = element; }}
+                    ref={(element) => {
+                      mediaRef.current = element;
+                    }}
                     controls
                     src={url}
                     preload="metadata"
                     aria-label="Video nguồn"
-                    onLoadedMetadata={() => {
-                      setReadyMedia(current.media_file_id);
-                    }}
-                    onEmptied={() => setReadyMedia(null)}
                     onError={() => setBlobError("Không phát được video. Hãy thử lại hoặc tải tệp xuống.")}
                   />
                 ) : (
@@ -136,54 +193,114 @@ export function MediaPanel({ project, media, loading, error, reload, disabled = 
                       <Play size={28} />
                     </div>
                     <audio
-                      key={current.media_file_id}
-                      ref={element => { playerRef.current = element; }}
+                      ref={(element) => {
+                        mediaRef.current = element;
+                      }}
                       controls
                       src={url}
                       preload="metadata"
                       aria-label="Âm thanh nguồn"
-                      onLoadedMetadata={() => {
-                        setReadyMedia(current.media_file_id);
-                      }}
-                      onEmptied={() => setReadyMedia(null)}
                       onError={() => setBlobError("Không phát được âm thanh. Hãy thử lại hoặc tải tệp xuống.")}
                     />
                   </div>
                 )}
               </div>
             ) : null}
-      <div className="media-info">
-        <strong>{current.file_name}</strong>
-        <small>{bytes(current.file_size_bytes)}
-          {!current.mime_type.startsWith("image/") && " · " + (current.duration_ms > 0 ? time(current.duration_ms) : "Chưa có thời lượng")}
-          {" · " + date(current.created_at)}
-        </small>
+            {current && (
+              <>
+                <div className="media-info">
+                  <strong>{current.file_name}</strong>
+                  <small>
+                    {bytes(current.file_size_bytes)}
+                    {!current.mime_type.startsWith("image/") && " · " + (current.duration_ms > 0
+                      ? time(current.duration_ms)
+                      : "Chưa có thời lượng")}{" "}
+                    · {date(current.created_at)}
+                  </small>
+                </div>
+                <div className="row-actions">
+                  <button
+                    className="button secondary small"
+                    disabled={action.busy}
+                    onClick={() =>
+                      action.run(() =>
+                        api.download(
+                          `/media/${current.media_file_id}/download`,
+                          current.file_name,
+                        ),
+                      )
+                    }
+                  >
+                    <ArrowDownToLine size={15} />
+                    Tải xuống
+                  </button>
+                  {project.can_manage && (
+                    <button
+                      className="icon-button danger"
+                      aria-label="Xóa tệp nguồn"
+                      disabled={disabled || action.busy}
+                      onClick={() => {
+                        if (!canChangeSource()) {
+                          alert(
+                            "Hãy lưu hoặc bỏ các chỉnh sửa nội dung trước khi xóa nguồn.",
+                          );
+                          return;
+                        }
+                        if (
+                          confirm(
+                            "Chuyển tệp này vào thùng rác của Kho tệp?",
+                          )
+                        )
+                          action.run(async () => {
+                            const version = deleteVersion.current;
+                            await api.request(
+                              `/media/${current.media_file_id}`,
+                              { method: "DELETE" },
+                            );
+                            if (version === deleteVersion.current) {
+                              setSelected("");
+                              setParams(previous => {
+                                const next = new URLSearchParams(previous);
+                                if (next.get("media") === current.media_file_id) next.delete("media");
+                                return next;
+                              });
+                            }
+                            reload();
+                          }, "Đã chuyển tệp vào thùng rác.");
+                      }}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </>
+        )}
       </div>
-      <div className="row-actions">
-        <button className="button secondary small" disabled={action.busy} onClick={() =>
-          action.run(() => api.download(`/media/${current.media_file_id}/download`, current.file_name))}>
-          <ArrowDownToLine size={15} />Tải xuống
-        </button>
-        {project.can_manage && <button className="icon-button danger" aria-label="Xóa tệp nguồn"
-          disabled={disabled || action.busy} onClick={() => {
-            if (!confirm("Xóa tệp này? Các kết quả liên quan có thể không còn nguồn để phát.")) return;
-            action.run(async () => {
-              await api.request(`/media/${current.media_file_id}`, { method: "DELETE" });
-              setParams(previous => {
-                const next = new URLSearchParams(previous);
-                if (next.get("media") === current.media_file_id) next.delete("media");
-                next.delete("minutes");
-                return next;
-              });
-              reload();
-            }, "Đã xóa tệp.");
-          }}><Trash2 size={16} /></button>}
-      </div>
-      <ProcessPanel key={current.media_file_id} project={project} media={current} disabled={disabled || action.busy} onComplete={onProcessed ?? reload} />
-      {(current.media_kind_code === "ORIGINAL_AUDIO" || current.media_kind_code === "ORIGINAL_VIDEO") && <BookmarksPanel
-        key={`bookmarks:${current.media_file_id}`} media={current} mediaRef={playerRef}
-        ready={readyMedia === current.media_file_id && Boolean(url) && !blobLoading && !blobError}
-      />}
-    </>}
-  </div>;
+      {current && current.media_kind_code.startsWith("ORIGINAL_") && !current.mime_type.startsWith("image/") && (
+        <BookmarksPanel key={current.media_file_id} media={current} mediaRef={mediaRef} ready={!!url && !blobLoading && !blobError && !loading} />
+      )}
+      {project.can_edit && (
+        <UploadPanel
+          project={project}
+          hasSource={media.some(
+            (item) =>
+              item.is_current && item.media_kind_code.startsWith("ORIGINAL_"),
+          )}
+          onComplete={reload}
+          canChangeSource={canChangeSource}
+          onUploading={onUploading}
+          onStarted={onStarted}
+          onRecordingDirty={onRecordingDirty}
+        />
+      )}
+      <ProcessPanel
+        project={project}
+        disabled={disabled || action.busy}
+        onComplete={onProcessed}
+        media={current}
+      />
+    </>
+  );
 }

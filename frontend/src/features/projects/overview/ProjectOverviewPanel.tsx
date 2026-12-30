@@ -4,7 +4,7 @@ import { Activity, ArrowRight, Clock3, FileAudio, FolderOpen, RefreshCw, ShieldC
 import type { Audit, Job, List, Media, Member, Project } from "../../../shared/types";
 import { bytes, date, time } from "../../../shared/lib/format";
 import { useResource } from "../../../shared/hooks/useResource";
-import { Avatar, Empty, ErrorBox, FileIcon, Loading, Status, statusNames } from "../../../shared/ui/components";
+import { Avatar, Empty, ErrorBox, FileIcon, Loading, Status } from "../../../shared/ui/components";
 import "./overview.css";
 
 const actions: Record<string, string> = {
@@ -24,7 +24,7 @@ export function ProjectOverviewPanel({ project, media }: { project: Project; med
   const current = media.find(file => file.media_file_id === params.get("media") && file.media_kind_code.startsWith("ORIGINAL_"))
     ?? media.find(file => file.is_current && file.media_kind_code.startsWith("ORIGINAL_"));
   const sourceVersions = media.filter(file => file.media_kind_code.startsWith("ORIGINAL_"));
-  const view = useFilters([["action_name full_name", "Thao tác hoặc người thực hiện"], ["occurred_at", "Ngày hoạt động", "date"]]);
+  const view = useFilters([["action_name full_name","Thao tác hoặc người thực hiện"],["occurred_at","Ngày hoạt động","date"]]);
   const entries = activity.data?.items.filter(item => item.entity_name === "project" && item.entity_id === project.project_id).filter(view.matches).slice(0, view.filtering ? undefined : 8) ?? [];
   const refreshing = jobs.loading || members.loading || activity.loading;
   return <div className="project-overview">
@@ -35,7 +35,7 @@ export function ProjectOverviewPanel({ project, media }: { project: Project; med
       {[
         { label: "Phiên bản nguồn", value: sourceVersions.length, note: "Một nguồn hiện hành trong dự án", icon: FolderOpen },
         { label: "Thời lượng nguồn", value: current ? time(current.duration_ms ?? 0) : "—", note: "Video hoặc âm thanh hiện hành", icon: Clock3 },
-        { label: "Thành viên được thêm", value: members.data?.total ?? project.member_count, note: "Ngoài người quản lý dự án", icon: Users },
+        { label: "Thành viên được thêm", value: members.data?.total ?? project.member_count, note: "Ngoài chủ dự án", icon: Users },
       ].map(item => <div className="stat-card" aria-label={item.label} key={item.label}>
         <div><span>{item.label}</span><div className="stat-value">{item.value}</div><small className="muted">{item.note}</small></div>
         <div className="stat-icon teal"><item.icon size={21} /></div>
@@ -47,7 +47,7 @@ export function ProjectOverviewPanel({ project, media }: { project: Project; med
           <div className="section-heading"><h2>Nội dung nguồn</h2><FileAudio size={19} /></div>
           {current ? <>
             <div className="overview-source"><FileIcon kind={current.media_kind_code} /><div><h3>{current.file_name}</h3><p>{bytes(current.file_size_bytes)} · {project.language_code.toUpperCase()} · {date(current.created_at)}</p></div><Status code={project.project_status_code} /></div>
-            <Link className="text-link" to={`/projects/${project.project_id}?tab=content${mediaQuery}`}>Xem tệp nguồn<ArrowRight size={15} /></Link>
+            <Link className="text-link" to={`/projects/${project.project_id}?tab=content${mediaQuery}`}>Mở trình biên tập<ArrowRight size={15} /></Link>
           </> : <Empty title="Chưa có tệp nguồn" description="Thêm video, âm thanh hoặc hình ảnh để bắt đầu.">
             <Link className="button secondary" to={`/projects/${project.project_id}?tab=content${mediaQuery}`}>{project.can_edit ? "Tải lên tệp nguồn" : "Xem nội dung dự án"}</Link>
           </Empty>}
@@ -55,7 +55,7 @@ export function ProjectOverviewPanel({ project, media }: { project: Project; med
         <section className="card overview-card">
           <div className="section-heading"><div><h2>Dự án đã làm gì?</h2><p className="muted">Hoạt động gần đây trong dự án này.</p></div><Activity size={19} /></div>
           {view.filters}
-          {activity.error ? <ErrorBox error={activity.error} retry={activity.reload} /> : activity.loading ? <Loading />
+      {activity.error ? <ErrorBox error={activity.error} retry={activity.reload} /> : activity.loading ? <Loading />
             : entries.length ? <ol className="overview-timeline">{entries.map(item => <li key={item.audit_log_id}>
               <div className="timeline-dot"><Activity size={14} /></div><div><h3>{actions[item.action_name] ?? item.action_name}</h3><p>{item.full_name || "Hệ thống"}</p><small>{date(item.occurred_at)}</small></div>
             </li>)}</ol> : <Empty title="Chưa có hoạt động gần đây" description="Lịch sử cập nhật dự án sẽ xuất hiện tại đây." />}
@@ -71,15 +71,17 @@ export function ProjectOverviewPanel({ project, media }: { project: Project; med
       <aside className="overview-side">
         <section className="card overview-card">
           <div className="section-heading"><h2>Thành viên dự án</h2><Users size={19} /></div>
-          <div className="overview-member"><Avatar name={project.owner_name} /><div><strong>{project.owner_name}</strong><small>Người quản lý dự án</small></div><ShieldCheck size={17} /></div>
+          <div className="overview-member"><Avatar name={project.owner_name} /><div><strong>{project.owner_name}</strong><small>Chủ dự án</small></div><ShieldCheck size={17} /></div>
           {members.error ? <ErrorBox error={members.error} retry={members.reload} /> : members.loading ? <Loading />
             : members.data?.items.slice(0, 4).map(member => <div className="overview-member" key={member.user_id}>
-              <Avatar name={member.full_name} /><div><strong>{member.full_name}</strong><small>{statusNames[member.permission] ?? member.permission}</small></div>
+              <Avatar name={member.full_name} /><div><strong>{member.full_name}</strong><small>{member.permission === "PROJECT_MANAGER" ? "Quản lý dự án" : member.permission === "EDITOR" ? "Biên tập viên" : "Chỉ xem"}</small></div>
             </div>)}
-          <Link className="text-link" to={`/projects/${project.project_id}?tab=members${mediaQuery}`}>Xem thành viên<ArrowRight size={15} /></Link>
+          <Link className="button secondary full-width" aria-label="Xem thành viên dự án" to={`/projects/${project.project_id}?tab=members${mediaQuery}`}>{project.can_invite ?? (project.can_manage && project.project_scope !== "PERSONAL") ? "Thêm và quản lý thành viên" : "Xem thành viên"}</Link>
         </section>
         <section className="card overview-card overview-permission">
-          <ShieldCheck size={25} /><h2>Quyền của bạn</h2><p>{project.project_scope === "PERSONAL"
+          <ShieldCheck size={25} /><h2>Quyền của bạn</h2><p>{project.is_project_manager
+            ? "Bạn được giao quản lý cài đặt, tệp và nội dung của dự án này." + (project.can_invite ? " Bạn có thể thêm và phân quyền xem hoặc chỉnh sửa cho thành viên cùng công ty." : " Chỉ admin có thể chia sẻ dự án cá nhân.")
+            : project.project_scope === "PERSONAL"
             ? project.can_invite
               ? "Bạn có thể quản lý nội dung và chia sẻ dự án cá nhân cho tài khoản cùng công ty."
               : project.can_manage

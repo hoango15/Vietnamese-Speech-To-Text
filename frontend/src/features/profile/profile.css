@@ -7,5 +7,3 @@
 .profile-grid .settings-card .section-heading > svg { color: #25816d; }
 .profile-avatar-form { margin-bottom: 24px; }
 @media (max-width: 1000px) { .profile-grid, .profile-overview { grid-template-columns: 1fr; } }
-.profile-current-avatar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 16px 0; }
-.profile-current-avatar img { width: 64px; height: 64px; object-fit: cover; border-radius: 50%; }

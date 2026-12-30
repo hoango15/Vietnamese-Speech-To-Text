@@ -1,3 +1,5 @@
+
+
 export type Role = "ADMIN" | "COMPANY_OWNER" | "MANAGER" | "MEMBER" | "VIEWER";
 export interface User {
   user_id: string;
@@ -9,11 +11,24 @@ export interface User {
   company_id?: string | null;
   company_name?: string | null;
   company_projects_enabled?: boolean;
-  unread_notification_count?: number;
+}
+export interface Company {
+  company_id: string;
+  company_name: string;
+  owner_user_id: string;
+  owner_name: string;
+  owner_email: string;
+  member_count: number;
+  project_count: number;
+  created_at: string;
 }
 export interface Session {
   access_token: string;
   user: User;
+}
+export interface List<T> {
+  items: T[];
+  total: number;
 }
 export interface Project {
   project_id: string;
@@ -25,8 +40,6 @@ export interface Project {
   company_name?: string | null;
   project_type?: "VIDEO" | "IMAGE" | "LECTURE" | "AUDIO" | null;
   can_invite?: boolean;
-  can_assign_manager?: boolean;
-  is_project_manager?: boolean;
   project_status_code: string;
   owner_user_id: string;
   owner_name: string;
@@ -34,47 +47,13 @@ export interface Project {
   updated_at: string;
   deleted_at: string | null;
   can_manage: boolean;
+  can_assign_manager?: boolean;
+  is_project_manager?: boolean;
   can_edit: boolean;
   member_count: number;
   media_kind?: string;
   progress_percent?: number;
 }
-export interface Member {
-  user_id: string;
-  email: string;
-  full_name: string;
-  permission: "EDITOR" | "VIEWER" | "PROJECT_MANAGER";
-  is_active?: boolean;
-  user_role_code?: Role;
-}
-export interface Audit {
-  audit_log_id: string;
-  action_name: string;
-  entity_name: string;
-  entity_id: string;
-  occurred_at: string;
-  full_name?: string;
-  change_detail?: unknown;
-  can_delete?: boolean;
-}
-export interface AuditList extends List<Audit> { deletable_total: number }
-
-export interface Company {
-  company_id: string;
-  company_name: string;
-  owner_user_id: string;
-  owner_name: string;
-  owner_email: string;
-  member_count: number;
-  project_count: number;
-  created_at: string;
-}
-
-export interface List<T> {
-  items: T[];
-  total: number;
-}
-
 export interface Media {
   media_file_id: string;
   project_id: string;
@@ -86,7 +65,6 @@ export interface Media {
   created_at: string;
   is_current: boolean;
 }
-
 export interface Job {
   job_id: string;
   job_kind?: string;
@@ -108,19 +86,17 @@ export interface Job {
     error_message?: string;
   }[];
 }
-
 export interface Segment {
-  segment_id?: string;
+  original_text?: string | null;
   source_ids?: string[];
+  segment_id?: string;
   segment_no?: number;
   start_ms: number;
   end_ms: number;
   segment_text: string;
-  original_text?: string | null;
   speaker_id?: string | null;
   confidence_score?: number;
 }
-
 export interface Speaker {
   name_source?: "manual" | "anonymous" | "profile";
   media_file_id?: string | null;
@@ -129,10 +105,9 @@ export interface Speaker {
   display_name: string;
   color_hex: string;
 }
-
 export interface Transcript {
-  media_file_id?: string | null;
   language_code?: string | null;
+  media_file_id?: string | null;
   transcript_id: string;
   project_id: string;
   version_no: number;
@@ -140,7 +115,6 @@ export interface Transcript {
   segments: Segment[];
   speakers: Speaker[];
 }
-
 export interface TranscriptVersion {
   media_file_id?: string | null;
   transcript_id: string;
@@ -148,7 +122,6 @@ export interface TranscriptVersion {
   created_at: string;
   is_current: boolean;
 }
-
 export interface OCR {
   ocr_document_id: string;
   project_id: string;
@@ -157,15 +130,6 @@ export interface OCR {
   language_code: string;
   created_at: string;
 }
-
-export interface OCRVersion {
-  ocr_version_id: string;
-  ocr_document_id: string;
-  revision: number;
-  text: string;
-  created_at: string;
-}
-
 export interface Minutes {
   media_file_id?: string | null;
   minutes_id: string;
@@ -180,11 +144,11 @@ export interface Minutes {
   version_no: number;
   llm_model_name: string;
   topics: {
+    evidence?: { text: string; source_start_ms?: number | null }[];
+    source_speaker?: string;
     topic_title: string;
     topic_summary: string;
     source_start_ms?: number | null;
-    source_speaker?: string | null;
-    evidence?: { text: string; quote?: string; start_ms?: number | null; end_ms?: number | null; source_start_ms?: number | null }[];
   }[];
   decisions: { decision_text: string; source_start_ms?: number | null }[];
   action_items: {
@@ -197,7 +161,6 @@ export interface Minutes {
   }[];
   created_at: string;
 }
-
 export interface ExportFile {
   media_file_id?: string | null;
   export_file_id: string;
@@ -211,8 +174,8 @@ export interface ExportFile {
   created_at: string;
   is_stale?: boolean;
 }
-
 export interface FileRecord {
+  trashed_at?: string | null;
   media_file_id?: string | null;
   id: string;
   project_id: string;
@@ -223,26 +186,63 @@ export interface FileRecord {
   created_at: string;
   download_url: string;
   delete_url?: string | null;
-  trashed_at?: string | null;
 }
-
+export interface Member {
+  user_id: string;
+  email: string;
+  full_name: string;
+  permission: "EDITOR" | "VIEWER" | "PROJECT_MANAGER";
+  is_active?: boolean;
+  user_role_code?: Role;
+}
+export interface Glossary {
+  glossary_id: string;
+  glossary_name: string;
+  company_id?: string | null;
+  terms: {
+    glossary_term_id: string;
+    canonical_text: string;
+    aliases: string[];
+  }[];
+}
+export interface Audit {
+  audit_log_id: string;
+  action_name: string;
+  entity_name: string;
+  entity_id: string;
+  occurred_at: string;
+  full_name?: string;
+  change_detail?: unknown;
+  can_delete?: boolean;
+}
+export interface AuditList extends List<Audit> { deletable_total: number }
+export interface Notification {
+  notification_id: string;
+  job_id?: string | null;
+  job_status?: "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELED" | null;
+  title: string;
+  body: string;
+  project_id: string;
+  is_read: boolean;
+  created_at: string;
+}
 export interface Capabilities {
+  billing_enabled?: boolean;
   asr: boolean;
   ocr: boolean;
   diarization: boolean;
   llm: boolean;
   asr_model: string;
   asr_provider?: "local" | "colab";
+  asr_options?: Record<"colab" | "deepgram", boolean>;
   text_provider?: "local" | "colab";
   grammar?: boolean;
-  billing_enabled?: boolean;
-  asr_options?: { colab?: boolean; deepgram?: boolean };
   max_upload_bytes: number;
 }
-
 export interface Upload {
   upload_id: string;
   uploaded_size_bytes: number;
   expected_size_bytes: number;
   upload_status_code: string;
 }
+

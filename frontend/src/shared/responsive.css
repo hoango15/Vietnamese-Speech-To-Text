@@ -79,7 +79,6 @@
   }
   .app .content .tabs > :is(button, a) {
     font-size: 14px;
-    min-height: 44px;
   }
   .app .content .pagination {
     gap: 12px;

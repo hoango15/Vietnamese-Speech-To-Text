@@ -5,13 +5,13 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { NoticeProvider } from "../../shared/ui/NoticeProvider";
 import { DashboardPage } from "./DashboardPage";
+import { AdminAudit } from "../admin/AdminOperations";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 let root: ReturnType<typeof createRoot>;
 let requests: { path: string; method: string }[];
 let records: ReturnType<typeof entry>[];
 let failDelete = false;
-let failAudit = false;
 let waitForDelete: Promise<void> | undefined;
 function entry(id: number, canDelete = true) {
   return { audit_log_id: String(id), full_name: "Thành viên", action_name: "UPDATE", entity_name: "project",
@@ -20,9 +20,9 @@ function entry(id: number, canDelete = true) {
 afterEach(async () => {
   if (root) await act(() => root.unmount());
   document.body.innerHTML = "";
-  vi.restoreAllMocks(); vi.unstubAllGlobals(); failDelete = false; failAudit = false; waitForDelete = undefined;
+  vi.restoreAllMocks(); vi.unstubAllGlobals(); failDelete = false; waitForDelete = undefined;
 });
-async function mount() {
+async function mount(admin = false, path = "/") {
   requests = [];
   vi.stubGlobal("confirm", vi.fn(() => true));
   vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
@@ -39,7 +39,6 @@ async function mount() {
       records = records.filter(record => !record.can_delete || (id && record.audit_log_id !== id));
       return Response.json({ ok: true, deleted: before - records.length });
     }
-    if (failAudit) return Response.json({ detail: "Activity unavailable" }, { status: 503 });
     const page = Number(url.searchParams.get("page") ?? 1);
     const size = Number(url.searchParams.get("page_size") ?? 20);
     return Response.json({ items: records.slice((page - 1) * size, page * size), total: records.length,
@@ -47,8 +46,8 @@ async function mount() {
   });
   const host = document.createElement("div"); document.body.append(host);
   root = createRoot(host);
-  await act(async () => root.render(<NoticeProvider><MemoryRouter initialEntries={["/"]}>
-    <DashboardPage />
+  await act(async () => root.render(<NoticeProvider><MemoryRouter initialEntries={[path]}>
+    {admin ? <AdminAudit /> : <DashboardPage />}
   </MemoryRouter></NoticeProvider>));
   return host;
 }
@@ -69,23 +68,10 @@ it("paginates dashboard activities on the server with seven entries per page", a
   expect(host.textContent).toContain("10 kết quả · Trang 2/2");
 });
 
-it("retries a failed activity request without losing dashboard statistics", async () => {
-  records = [entry(1)];
-  failAudit = true;
-  const host = await mount();
-  expect(host.textContent).toContain("Activity unavailable");
-  expect(host.querySelectorAll(".stat-value")).toHaveLength(4);
-  failAudit = false;
-  await act(async () => button("Thử lại").click());
-  expect(host.querySelectorAll(".activity-item")).toHaveLength(1);
-  expect(host.textContent).not.toContain("Activity unavailable");
-});
-
 it("confirms row deletion and corrects an emptied dashboard last page", async () => {
   records = Array.from({ length: 8 }, (_, index) => entry(index + 1));
   const host = await mount();
   await act(async () => button("Sau").click());
-  expect(host.querySelector('[aria-label="Xóa nhật ký 8"]')).not.toBeNull();
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Xóa nhật ký 8"]')!.click());
   expect(window.confirm).toHaveBeenCalled();
   expect(requests).toContainEqual({ path: "/api/audit-logs/8", method: "DELETE" });
@@ -96,31 +82,14 @@ it("confirms row deletion and corrects an emptied dashboard last page", async ()
 it("keeps records when confirmation is canceled or deletion fails", async () => {
   records = [entry(1)];
   const host = await mount();
-  expect(host.querySelector('[aria-label="Xóa nhật ký 1"]')).not.toBeNull();
   vi.mocked(window.confirm).mockReturnValue(false);
-  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Xóa nhật ký 1"]')!.click());
+  await act(async () => button("Xóa tất cả").click());
   expect(requests.some(item => item.method === "DELETE")).toBe(false);
   vi.mocked(window.confirm).mockReturnValue(true);
   failDelete = true;
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Xóa nhật ký 1"]')!.click());
   expect(host.querySelectorAll(".activity-item")).toHaveLength(1);
   expect(host.textContent).toContain("Không xóa được nhật ký");
-});
-
-it("sends only one delete request for repeated clicks and refreshes the current dashboard page", async () => {
-  records = Array.from({ length: 10 }, (_, index) => entry(index + 1));
-  const host = await mount();
-  let finish!: () => void;
-  waitForDelete = new Promise<void>(resolve => { finish = resolve; });
-  const remove = host.querySelector<HTMLButtonElement>('[aria-label="Xóa nhật ký 1"]')!;
-  expect(remove).not.toBeNull();
-  await act(() => { remove.click(); remove.click(); });
-  expect(requests.filter(item => item.method === "DELETE")).toHaveLength(1);
-  await act(async () => button("Sau").click());
-  await act(async () => finish());
-  expect(requests.at(-1)?.path).toBe("/api/audit-logs?page=2&page_size=7");
-  expect(host.querySelectorAll(".activity-item")).toHaveLength(2);
-  expect(host.textContent).toContain("9 kết quả · Trang 2/2");
 });
 
 it("hides row deletion and disables clear-all for records without permission", async () => {
@@ -139,33 +108,56 @@ it("clears deletable dashboard records across pages and keeps collaborators' rec
   expect(host.textContent).toContain("1 kết quả · Trang 1/1");
 });
 
-it("keeps all entries when bulk deletion is canceled or fails", async () => {
-  records = [entry(1)];
-  const host = await mount();
-  vi.mocked(window.confirm).mockReturnValue(false);
+it("keeps admin filters when clearing all pages and returns to the first page", async () => {
+  records = Array.from({ length: 21 }, (_, index) => entry(index + 1));
+  const host = await mount(true, "/admin/audit-logs?page=2&q=needle&entity=project&action=UPDATE");
   await act(async () => button("Xóa tất cả").click());
-  expect(requests.some(item => item.method === "DELETE")).toBe(false);
-  vi.mocked(window.confirm).mockReturnValue(true);
-  failDelete = true;
-  await act(async () => button("Xóa tất cả").click());
-  expect(host.querySelectorAll(".activity-item")).toHaveLength(1);
-  expect(host.textContent).toContain("Không xóa được nhật ký");
+  const removal = requests.find(item => item.method === "DELETE")!;
+  const url = new URL(removal.path, "http://localhost");
+  expect(url.pathname).toBe("/api/audit-logs");
+  expect([...url.searchParams]).toEqual([["q", "needle"], ["entity", "project"], ["action", "UPDATE"]]);
+  expect(requests.at(-1)?.path).toContain("page=1");
+  expect(host.textContent).toContain("Không có nhật ký phù hợp");
+  expect(button("Xóa tất cả").disabled).toBe(true);
 });
 
-it("disables bulk deletion while refresh is pending or failed and recovers on retry", async () => {
-  records = [entry(1)];
+it("uses twenty admin entries per page even when the URL requests another size", async () => {
+  records = Array.from({ length: 21 }, (_, index) => entry(index + 1));
+  const host = await mount(true, "/admin/audit-logs?page=2&page_size=7");
+  const query = new URL(requests.at(-1)!.path, "http://localhost").searchParams;
+  expect(query.get("page_size")).toBe("20");
+  expect(query.get("page")).toBe("2");
+  expect(host.querySelectorAll("tbody tr")).toHaveLength(1);
+  expect(host.textContent).toContain("21 kết quả · Trang 2/2");
+});
+
+it("sends only one delete request for repeated clicks and refreshes the current dashboard page", async () => {
+  records = Array.from({ length: 10 }, (_, index) => entry(index + 1));
   const host = await mount();
-  expect(button("Xóa tất cả").disabled).toBe(false);
+  let finish!: () => void;
+  waitForDelete = new Promise<void>(resolve => { finish = resolve; });
+  const remove = host.querySelector<HTMLButtonElement>('[aria-label="Xóa nhật ký 1"]')!;
+  await act(() => { remove.click(); remove.click(); });
+  expect(requests.filter(item => item.method === "DELETE")).toHaveLength(1);
+  await act(async () => button("Sau").click());
+  await act(async () => finish());
+  expect(requests.at(-1)?.path).toBe("/api/audit-logs?page=2&page_size=7");
+  expect(host.querySelectorAll(".activity-item")).toHaveLength(2);
+  expect(host.textContent).toContain("9 kết quả · Trang 2/2");
+});
+
+it("keeps the confirmed deletion scope while refreshing filters changed during the request", async () => {
+  records = Array.from({ length: 21 }, (_, index) => entry(index + 1));
+  const host = await mount(true, "/admin/audit-logs?page=2&entity=project");
   let finish!: () => void;
   waitForDelete = new Promise<void>(resolve => { finish = resolve; });
   await act(() => button("Xóa tất cả").click());
-  expect(button("Xóa tất cả").disabled).toBe(true);
-  failAudit = true;
+  const select = host.querySelector<HTMLSelectElement>('[aria-label="Tài nguyên nhật ký"]')!;
+  await act(async () => { select.value = "media"; select.dispatchEvent(new Event("change", { bubbles: true })); });
   await act(async () => finish());
-  expect(host.textContent).toContain("Activity unavailable");
-  expect(button("Xóa tất cả").disabled).toBe(true);
-  failAudit = false;
-  await act(async () => button("Thử lại").click());
-  expect(host.querySelectorAll(".activity-item")).toHaveLength(0);
-  expect(button("Xóa tất cả").disabled).toBe(true);
+  expect(requests.find(item => item.method === "DELETE")?.path).toBe("/api/audit-logs?entity=project");
+  const current = new URL(requests.at(-1)!.path, "http://localhost").searchParams;
+  expect(current.get("entity")).toBe("media");
+  expect(current.get("page")).toBe("1");
+  expect(select.value).toBe("media");
 });

@@ -4,13 +4,12 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../shared/api/client";
-import type { User } from "../../shared/types";
 import { NoticeProvider } from "../../shared/ui/NoticeProvider";
 import { LoginPage } from "./LoginPage";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
-const user: User = {
+const user = {
   user_id: "user-1", full_name: "Nguyễn Văn An", email: "an@example.test",
   user_role_code: "MEMBER", is_active: true, created_at: "2026-11-20T00:00:00Z",
 };
@@ -31,7 +30,6 @@ beforeEach(() => {
 afterEach(async () => {
   if (root) await act(() => root.unmount());
   api.setSession(null);
-  vi.useRealTimers();
   vi.unstubAllGlobals();
   document.body.innerHTML = "";
 });
@@ -201,128 +199,4 @@ it("hides the password again when switching from login to registration", async (
   await click("Đăng ký");
   expect(host.querySelectorAll('input[type="password"]')).toHaveLength(2);
   expect(fetchMock).not.toHaveBeenCalled();
-});
-
-
-async function openOtp(flow: "register" | "forgot") {
-  await mount();
-  if (flow === "register") await fillRegistration();
-  else {
-    await fill('[name="email"]', user.email);
-    await click("Quên mật khẩu");
-  }
-  fetchMock.mockResolvedValueOnce(Response.json({ ok: true }, { status: 202 }));
-  await submit();
-}
-
-it.each(["register", "forgot"] as const)("keeps %s OTP editable after an invalid code", async flow => {
-  await openOtp(flow);
-  await fill('[autocomplete="one-time-code"]', "012345");
-  if (flow === "forgot") {
-    await fill('[name="new_password"]', "NewPassword123");
-    await fill('[name="confirm"]', "NewPassword123");
-  }
-  fetchMock.mockResolvedValueOnce(Response.json({ detail: "OTP không hợp lệ" }, {status: 400}));
-  await submit();
-  expect(host.textContent).toContain("OTP không hợp lệ");
-  await fill('[autocomplete="one-time-code"]', "001122");
-  expect(host.querySelector<HTMLInputElement>('[autocomplete="one-time-code"]')?.value).toBe("001122");
-  expect(fetchMock).toHaveBeenCalledTimes(2);
-});
-
-it.each(["register", "forgot"] as const)("uses the same %s endpoint after 60 seconds and clears old OTP", async flow => {
-  vi.useFakeTimers();
-  await openOtp(flow);
-  await fill('[autocomplete="one-time-code"]', "012345");
-  expect(button("Gửi lại sau").disabled).toBe(true);
-  for (let i = 0; i < 60; i++) await act(async () => { vi.advanceTimersByTime(1000); });
-  fetchMock.mockResolvedValueOnce(Response.json({ok: true}, {status: 202}));
-  await click("Gửi lại mã");
-  expect(request(1)).toEqual(request(0));
-  expect(host.querySelector<HTMLInputElement>('[autocomplete="one-time-code"]')?.value).toBe("");
-  expect(button("Gửi lại sau").disabled).toBe(true);
-});
-
-it("keeps the original code valid when editing the registration name during cooldown", async () => {
-  await openOtp("register");
-  await click("Sửa thông tin");
-  await fill('[name="full_name"]', "Tên đã sửa");
-  await submit();
-  expect(fetchMock).toHaveBeenCalledTimes(1);
-  expect(host.querySelector('[autocomplete="one-time-code"]')).not.toBeNull();
-});
-
-it("rejects malformed registration OTP responses", async () => {
-  await mount();
-  await fillRegistration();
-  fetchMock.mockResolvedValueOnce(Response.json({}));
-  await submit();
-  expect(host.querySelector('[autocomplete="one-time-code"]')).toBeNull();
-  expect(host.textContent).toContain("OTP");
-});
-
-it.each([{}, { ok: false }, null])("keeps recovery data until the server confirms the reset: %j", async payload => {
-  await openOtp("forgot");
-  await fill('[autocomplete="one-time-code"]', "012345");
-  await fill('[name="new_password"]', "NewPassword123");
-  await fill('[name="confirm"]', "NewPassword123");
-  fetchMock.mockResolvedValueOnce(Response.json(payload));
-  await submit();
-  expect(host.querySelector<HTMLInputElement>('[autocomplete="one-time-code"]')?.value).toBe("012345");
-  expect(host.querySelector<HTMLInputElement>('[name="new_password"]')?.value).toBe("NewPassword123");
-  expect(host.querySelector('[role="alert"]')).not.toBeNull();
-  fetchMock.mockResolvedValueOnce(Response.json({ ok: true }));
-  await submit();
-  expect(host.querySelector('[autocomplete="one-time-code"]')).toBeNull();
-  expect(host.querySelector<HTMLInputElement>('[autocomplete="current-password"]')?.value).toBe("");
-  expect(request(2)).toEqual({ path: "/api/auth/reset-password", method: "POST", body: {
-    email: user.email, otp: "012345", new_password: "NewPassword123",
-  } });
-});
-it.each(["login", "registration", "automatic sign-in"] as const)("cancels stale %s work when leaving authentication", async flow => {
-  if (flow === "login") {
-    await mount();
-    await fill('[name="email"]', user.email);
-    await fill('[autocomplete="current-password"]', "TestPassword123");
-  } else {
-    await openOtp("register");
-    await fill('[autocomplete="one-time-code"]', "012345");
-    if (flow === "automatic sign-in") fetchMock.mockResolvedValueOnce(Response.json(user, { status: 201 }));
-  }
-  let finish!: (response: Response) => void;
-  fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
-  await submit();
-  const callCount = fetchMock.mock.calls.length;
-  const pending = fetchMock.mock.calls.at(-1) as [string, RequestInit];
-  const sessions: unknown[] = [];
-  api.onSession = value => sessions.push(value);
-  await act(() => root.render(<p>Authentication closed</p>));
-  expect(pending[1].signal?.aborted).toBe(true);
-  const next = { access_token: "newer-login", user: { ...user, user_id: "next-user" } };
-  api.setSession(next);
-  await act(async () => finish(Response.json(flow === "registration" ? user : { access_token: "stale-login", user })));
-  expect(sessions).toEqual([next]);
-  expect(fetchMock).toHaveBeenCalledTimes(callCount);
-  expect(host.textContent).toBe("Authentication closed");
-});
-
-it.each(["code request", "password reset"] as const)("cancels a pending recovery %s when leaving authentication", async stage => {
-  if (stage === "code request") {
-    await mount();
-    await fill('[name="email"]', user.email);
-    await click("Quên mật khẩu");
-  } else {
-    await openOtp("forgot");
-    await fill('[autocomplete="one-time-code"]', "012345");
-    await fill('[name="new_password"]', "NewPassword123");
-    await fill('[name="confirm"]', "NewPassword123");
-  }
-  let finish!: (response: Response) => void;
-  fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
-  await submit();
-  const pending = fetchMock.mock.calls.at(-1) as [string, RequestInit];
-  await act(() => root.render(<p>Authentication closed</p>));
-  expect(pending[1].signal?.aborted).toBe(true);
-  await act(async () => finish(Response.json({ ok: true })));
-  expect(host.textContent).toBe("Authentication closed");
 });

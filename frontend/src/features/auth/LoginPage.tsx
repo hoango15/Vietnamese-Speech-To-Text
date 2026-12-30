@@ -1,8 +1,7 @@
-import "./otp.css";
 import { OtpInput } from "./OtpInput";
 import { PasswordRecovery } from "./PasswordRecovery";
 import { PasswordInput } from "../../shared/ui/PasswordInput";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { AudioLines, ChevronRight, FileText, ShieldCheck, Subtitles } from "lucide-react";
 import { api } from "../../shared/api/client";
@@ -26,12 +25,6 @@ export function LoginPage() {
     [password, setPassword] = useState(""),
     [confirm, setConfirm] = useState(""),
     [validation, setValidation] = useState("");
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    request.current = controller;
-    return () => controller.abort();
-  }, []);
   const { user, sessionEnded } = useAuth(),
     { run, busy } = useAction(),
     navigate = useNavigate(),
@@ -65,18 +58,11 @@ export function LoginPage() {
   }
 
   async function sendCode() {
-    const signal = request.current?.signal;
-    try {
-      const result = await api.request<{ ok: boolean }>("/auth/register/otp", { method: "POST", body: { email }, signal });
-      if (signal?.aborted) return;
-      if (result?.ok !== true) throw new Error("Không thể xác nhận yêu cầu gửi OTP.");
-      setSentTo(email);
-      setVerifying(true);
-      setOtp("");
-      setSeconds(60);
-    } catch (failure) {
-      if (!signal?.aborted) throw failure;
-    }
+    await api.request("/auth/register/otp", { method: "POST", body: { email } });
+    setSentTo(email);
+    setVerifying(true);
+    setOtp("");
+    setSeconds(60);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -88,34 +74,25 @@ export function LoginPage() {
       return;
     }
     await run(async () => {
-      const signal = request.current?.signal;
-      try {
-        if (register) {
-          if (!verifying) {
-            if (sentTo === email && seconds > 0) return setVerifying(true);
-            return sendCode();
-          }
-          await api.request<User>("/auth/register", {
-            method: "POST",
-            body: { full_name: fullName, email, password, otp },
-            signal,
-          });
-          if (signal?.aborted) return;
-          switchStep("login");
-          setEmail(email);
-          setSuccess("Đăng ký thành công. Đăng nhập để tạo dự án cá nhân của bạn.");
+      if (register) {
+        if (!verifying) {
+          if (sentTo === email && seconds > 0) return setVerifying(true);
+          return sendCode();
         }
-        const session = await api.request<Session>("/auth/login", {
+        await api.request<User>("/auth/register", {
           method: "POST",
-          body: { email, password },
-          signal,
+          body: { full_name: fullName, email, password, otp },
         });
-        if (signal?.aborted) return;
-        api.setSession(session);
-        navigate(destination, { replace: true });
-      } catch (failure) {
-        if (!signal?.aborted) throw failure;
+        switchStep("login");
+        setEmail(email);
+        setSuccess("Đăng ký thành công. Đăng nhập để tạo dự án cá nhân của bạn.");
       }
+      const session = await api.request<Session>("/auth/login", {
+        method: "POST",
+        body: { email, password },
+      });
+      api.setSession(session);
+      navigate(destination, { replace: true });
     });
   }
   return (
@@ -163,7 +140,7 @@ export function LoginPage() {
         <small>Thanh Âm · Từ âm thanh đến tri thức</small>
       </div>
       <div className="auth-form-side">
-        <ThemeToggle className="auth-theme-toggle" />
+        <div className="auth-theme-toggle"><ThemeToggle /></div>
         {recover ? <PasswordRecovery initialEmail={email} onBack={(address, done) => {
           switchStep("login");
           setEmail(address);

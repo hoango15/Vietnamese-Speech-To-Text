@@ -1,3 +1,4 @@
+import { SeasonSettings } from "../../app/layouts/Season";
 import { Link, Navigate, Route, Routes, useSearchParams } from "react-router-dom";
 import { Activity, ArrowUpRight, FileText, FolderClosed, HardDrive, RefreshCw, Users } from "lucide-react";
 import { useResource } from "../../shared/hooks/useResource";
@@ -7,14 +8,13 @@ import { Empty, ErrorBox, Loading, PageTitle, Status, TabList } from "../../shar
 import { ProjectsPage } from "../projects/ProjectsPage";
 import { FilesPage } from "../files/FilesPage";
 import { GlossaryPage } from "../glossary/GlossaryPage";
-import { GeneralSettings } from "../settings/components/GeneralSettings";
 import { AdminPage } from "./AdminPage";
 import { AdminResources } from "./AdminResources";
+import { DepthWave } from "../../shared/ui/DepthWave";
+import "../../shared/ui/page-depth.css";
 import { AdminAudit, AdminJobs, AdminUploads } from "./AdminOperations";
 import { CompaniesPage } from "../companies/CompaniesPage";
-import { SeasonSettings } from "../../app/layouts/Season";
 import "./console.css";
-import "../settings/settings.css";
 
 interface Overview {
   stats: Record<string, number>;
@@ -32,7 +32,6 @@ export function AdminConsole() {
     <Route path="files" element={<AdminFiles />} />
     <Route path="jobs" element={<AdminJobs />} />
     <Route path="glossaries" element={<GlossaryPage />} />
-    <Route path="organization" element={<><PageTitle title="Tổ chức" subtitle="Thông tin workspace đang quản trị." /><GeneralSettings /></>} />
     <Route path="audit-logs" element={<AdminAudit />} />
     <Route path="system" element={<AdminSystem />} />
     <Route path="resources" element={<AdminResources />} />
@@ -43,11 +42,11 @@ function AdminOverview() {
   const resource = useResource<Overview>("/admin/overview");
   const org = useResource<{ organization_name: string }>("/organizations/current");
   const data = resource.data;
-  return <>
+  return <div className="page-depth depth-admin" data-role="ADMIN">
     <PageTitle title="Quản trị hệ thống" subtitle="Tổng quan hoạt động và dữ liệu của workspace.">
       <button className="button secondary" onClick={resource.reload} disabled={resource.loading}><RefreshCw size={16} />Làm mới</button>
     </PageTitle>
-    <div className="console-banner"><div><span className="eyebrow">BẢNG ĐIỀU KHIỂN QUẢN TRỊ</span><h2>{org.data?.organization_name ?? "Workspace hiện tại"}</h2><p>Dữ liệu thực tế của mọi công ty và dự án trong workspace.</p></div><Link to="/" className="button secondary">Mở workspace<ArrowUpRight size={16} /></Link></div>
+    <div className="console-banner"><div><h2>{org.data?.organization_name ?? "Workspace hiện tại"}</h2><p>Dữ liệu hoạt động của các công ty và dự án.</p></div><DepthWave /><Link to="/" className="button secondary">Mở workspace<ArrowUpRight size={16} /></Link></div>
     {org.error && <ErrorBox error={org.error} retry={org.reload} />}
     {resource.error ? <ErrorBox error={resource.error} retry={resource.reload} /> : !data ? <Loading /> : <>
       <div className="stats-grid console-stats">
@@ -76,7 +75,7 @@ function AdminOverview() {
         </section>
       </div>
     </>}
-  </>;
+  </div>;
 }
 function AdminFiles() {
   const [params, setParams] = useSearchParams();
@@ -89,10 +88,10 @@ function AdminFiles() {
 function RoleGuide() {
   return <section className="card console-panel console-role-guide"><h2>Phạm vi quyền hạn</h2><div className="table-wrap"><table><thead><tr><th>Vai trò</th><th>Phạm vi quyền</th></tr></thead><tbody>
     <tr><td><Status code="ADMIN" /></td><td>Quản trị tài khoản, mọi công ty, dự án, tổ chức và tác vụ trong workspace.</td></tr>
-    <tr><td><Status code="COMPANY_OWNER" /></td><td>Tạo công ty, quản lý thành viên và mọi dự án của công ty mình; chặn hoặc gỡ quyền tham gia công ty.</td></tr>
-    <tr><td><Status code="MEMBER" /></td><td>Tạo dự án cá nhân; biên tập dự án được cấp quyền chỉnh sửa.</td></tr>
+    <tr><td><Status code="COMPANY_OWNER" /></td><td>Tạo công ty, đổi tên, chuyển quyền sở hữu và quản lý thành viên cùng mọi dự án của công ty mình.</td></tr>
+    <tr><td><Status code="MEMBER" /></td><td>Quản lý dự án cá nhân và các dự án được admin giao. Quyền quản lý dự án không cấp quyền quản trị công ty hoặc hệ thống.</td></tr>
     <tr><td><Status code="VIEWER" /></td><td>Xem dự án được chia sẻ và tải kết quả; không chỉnh sửa nội dung.</td></tr>
-  </tbody></table></div><p className="muted">Chỉ ADMIN được chia sẻ dự án cá nhân. Thay đổi vai trò hoặc khóa tài khoản sẽ thu hồi phiên đăng nhập.</p></section>;
+  </tbody></table></div><p className="muted">Để giao quyền, mở Dự án → Quản lý thành viên → Quản lý dự án. Chỉ admin được chia sẻ dự án cá nhân. Thay đổi vai trò hoặc khóa tài khoản sẽ thu hồi phiên đăng nhập.</p></section>;
 }
 interface SystemData { services: Record<string, { status: string; detail?: string; responding_workers?: number; free_bytes?: number; total_bytes?: number }>; capabilities: Capabilities }
 function AdminSystem() {

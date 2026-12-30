@@ -77,6 +77,7 @@ it("opens the selected company member's projects", async () => {
   await act(async () => button("Xem dự án").click());
   expect(document.querySelector('dialog a[href="/projects/p1"]')?.textContent).toBe("Phim mùa hè");
 });
+
 it("blocks company participation without global account or role controls", async () => {
   const host = await mount("COMPANY_OWNER");
   expect(host.textContent).toContain("Thành viên công ty");

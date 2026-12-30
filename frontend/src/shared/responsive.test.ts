@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 
 function page(width: number) {
   const window = new Window({ width, height: 900 });
-  const files = ["./styles.css", "../app/layouts/workspace.css", "./responsive.css", "../features/files/files.css", "../features/admin/admin.css", "../features/projects/ocr/ocr.css"];
+  const files = ["./styles.css", "../app/layouts/workspace.css", "./responsive.css", "../features/files/files.css", "../features/admin/admin.css"];
   const style = window.document.createElement("style");
   style.textContent = files.map(file => {
     const url = new URL(file, import.meta.url);

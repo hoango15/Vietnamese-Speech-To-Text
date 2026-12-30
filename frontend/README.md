@@ -1,145 +1,110 @@
-# Frontend Thanh Âm
+# Thanh Âm frontend
 
-Giao diện Vietnamese Speech To Text, dùng React 19, TypeScript và Vite: xác thực, Dashboard, dự án, tệp nguồn, theo dõi xử lý, phụ đề, thư viện và kho tệp.
+`D:/HKDN/frontend` là thư mục mã nguồn frontend đầy đủ và duy nhất dùng để tiếp tục phát triển. Thư mục này giữ toàn bộ ứng dụng React 19, TypeScript và Vite, đồng thời gộp các bản sửa tương thích từ bản frontend đã công bố đến commit `8cfd0d7`. Các thư mục bản sao, bằng chứng và bản xuất cũ ngoài thư mục này chỉ phục vụ đối chiếu.
 
-## Chạy giao diện
+Có thể sao chép riêng thư mục `frontend` sang máy khác. Mã nguồn, lockfile, cấu hình Vite/TypeScript, Dockerfile và cấu hình Nginx đều nằm bên trong. Frontend cần backend Thanh Âm tương thích để đăng nhập, tải dữ liệu, xử lý tệp và thanh toán; thư mục này không chứa backend, database hoặc mô hình xử lý.
 
-Yêu cầu Node.js 22.12+ hoặc Node.js 24 và npm.
+## Chạy cục bộ
 
-```sh
-cd frontend
+Dùng Node.js 22.12 trở lên thuộc nhánh 22, hoặc Node.js 24. Mở terminal tại thư mục `frontend`:
+
+```powershell
 npm ci
 npm run dev
 ```
 
-Mở `http://localhost:5173/login`. Bấm **Đăng ký** để tạo tài khoản qua OTP email hoặc **Quên mật khẩu?** để yêu cầu mã khôi phục. Cần backend OTP tương thích trước khi mở các chức năng này; xem [hợp đồng API và điều kiện tích hợp](docs/AUTHENTICATION.md).
+Mở `http://localhost:5173`. Vite chuyển tiếp `/api` đến `http://localhost:8000`; cần chạy backend tại địa chỉ đó. Nếu backend dùng địa chỉ khác, sửa `server.proxy` trong `vite.config.ts`. Frontend không cần tệp `.env` để chạy với cấu hình mặc định.
 
-```sh
+```powershell
 npm test
 npm run typecheck
 npm run build
 ```
 
-## Phạm vi
+`npm test` chạy Vitest, kiểm thử DOM dùng Happy DOM. `npm run build` kiểm tra TypeScript và tạo thư mục `dist/`. Các lệnh này không thay thế kiểm thử trình duyệt, micro, backend và VNPAY thật.
 
-- `src/features/auth/LoginPage.tsx`: đăng nhập, đăng ký xác nhận OTP, gửi lại mã, quên/đặt lại mật khẩu và xử lý lỗi API.
-- `src/features/auth/AuthProvider.tsx`: khôi phục và quản lý phiên đăng nhập.
-- `src/features/auth/LogoutPage.tsx`: kết thúc phiên để có thể đăng nhập tài khoản khác.
-- `src/features/dashboard/DashboardPage.tsx`: lời chào, bốn thẻ thống kê, dự án và hoạt động gần đây từ API.
-- `src/features/projects/components/ProjectCards.tsx`: thẻ dự án với trạng thái, tiến độ, ngày cập nhật và số thành viên.
-- `src/features/projects/`: project lists, create/edit settings, overview, membership, ownership transfer and trash/restore/permanent deletion. See [project workflows, permissions and API requirements](docs/PROJECTS.md).
-- `src/features/projects/media/`: source preview, resilient chunk/batch uploads, browser recording and optional processing with confirmed checkout handoffs. See [upload, recording and API requirements](docs/UPLOADS.md).
-- `src/features/projects/jobs/`: progress, cancel/retry, automatically refreshed history and versioned results with source timestamps. See [processing choices, history and API requirements](docs/PROCESSING.md).
-- `src/features/projects/exports/`: xuất tệp và phụ đề video.
-- `src/features/projects/bookmarks/`: dấu mốc và ghi chú cá nhân theo từng tệp âm thanh/video; tạo, sửa, xóa và tua đến thời điểm đã lưu.
-- `src/features/projects/ocr/`: xem, chỉnh sửa và lịch sử OCR theo từng tệp ảnh; lưu theo revision và bảo vệ bản nháp.
-- `src/features/projects/minutes/`: versioned meeting minutes, metadata, searchable topic cards, reviewed topic previews, decisions, action items, source evidence/timestamps and Word downloads. See [meeting minutes and API requirements](docs/MINUTES.md).
-- `src/features/projects/transcript/VoiceProfilesPanel.tsx`: project voice sample registration, status, rename, enable/disable and retry inside the speaker dialog. See [voice sample workflows and backend prerequisites](docs/VOICE_PROFILES.md).
-- `src/features/assistant/`: project-aware chat dock, conversation history, guides, source citations and confirmed actions. See [assistant API and deployment requirements](docs/ASSISTANT.md).
+## Cấu trúc và chức năng
 
-- `src/features/notifications/`: danh sách thông báo, lọc chưa đọc, đánh dấu đã đọc từng mục hoặc tất cả.
-- `src/features/library/`, `src/features/files/`: thư viện kết quả, kho tệp và xem nhanh.
-- `src/shared/hooks/useResource.ts`: tải dữ liệu có hủy yêu cầu khi rời trang, báo lỗi và thử lại.
-- `src/shared/`: API client, kiểu dữ liệu, hook tác vụ, thông báo và CSS dùng chung từ dự án gốc.
-- `src/app/layouts/WorkspaceLayout.tsx`: sidebar, header, footer, menu di động và chặn truy cập khi chưa đăng nhập.
-- `src/app/layouts/navigation.ts`: khai báo đường dẫn và nhãn điều hướng dùng chung cho sidebar, header và router.
-- `src/app/layouts/workspace.css`: CSS khung ứng dụng và menu responsive, trích riêng từ giao diện gốc.
-- `src/app/App.tsx`: router các trang xác thực, nội dung trong khung ứng dụng và trang không tìm thấy.
+`src/main.tsx` khởi động ứng dụng. `src/app/App.tsx` khai báo router và provider; `src/app/layouts/WorkspaceLayout.tsx` quản lý sidebar, header và khung làm việc. `src/shared/` chứa HTTP client, kiểu dữ liệu, hook, component và style dùng chung.
 
-OCR của ảnh được chọn mở được trong tab **Tệp nguồn** hoặc tab **OCR**. ID nguồn sai có liên kết chọn lại mặc định; không tự lấy văn bản từ ảnh khác. Trong lúc lưu, điều hướng và đổi nguồn bị khóa; xung đột revision giữ nguyên bản nháp. Xem [hướng dẫn OCR và hợp đồng API](docs/OCR.md).
+Ứng dụng có đủ 13 nhóm trong `src/features/`:
 
-Mã giao diện được trích từ dự án cục bộ. CSS, component và kiểu dữ liệu gồm xác thực, khung ứng dụng và các phần Dashboard đã hoàn thành, giữ responsive và hỗ trợ giảm chuyển động.
-
-Sau đăng nhập, Dashboard gọi `GET /api/dashboard` và hiển thị tổng dự án, số dự án hoàn thành, đang xử lý, thời lượng và dung lượng đã lưu. Trang có trạng thái tải, lỗi và nút thử lại; chỉ hiển thị số liệu do API trả về. Danh sách dự án gần đây hiển thị thẻ dự án và hướng dẫn theo vai trò khi chưa có dữ liệu. Hoạt động gần đây tải riêng từ `GET /api/audit-logs?page=N&page_size=7`, hiển thị bảy bản ghi mỗi trang, tên người thực hiện (hoặc Hệ thống), hành động và ngày. Lỗi tải hoạt động có nút thử lại và không làm mất thống kê. Khung hiển thị tên và email tài khoản.
-
-Dashboard có xóa từng nhật ký và **Xóa tất cả** nhật ký được phép xóa trên mọi trang. Cả hai thao tác đều yêu cầu xác nhận, không thể hoàn tác qua giao diện. Nút xóa từng dòng chỉ xuất hiện khi API trả `can_delete`; xóa tất cả bị khóa khi không có quyền, đang tải/xóa hoặc tải lỗi. Xóa thành công sẽ tải lại trang hiện tại và lùi về trang còn dữ liệu nếu trang cuối đã hết. Hủy xác nhận hoặc yêu cầu lỗi không tự xóa bản ghi trên giao diện.
-
-Từ điển thuật ngữ gọi `GET /api/glossaries?q=...&language_code=...&page=...&page_size=20`, `POST /api/glossaries`, `PATCH /api/glossaries/{term_id}` và `DELETE /api/glossaries/{term_id}`. Mỗi thuật ngữ có `term_id`, `term`, `definition`, `language_code`, `category` và `updated_at`; danh sách theo kiểu `{ items, total }`. Có thể sắp xếp thuật ngữ theo tên tiếng Việt hoặc lần cập nhật trong trang hiện tại, xuất trang hiện tại thành CSV UTF-8, và nhập CSV qua các yêu cầu tạo thuật ngữ tuần tự (tối đa 500 dòng, tệp tối đa 1 MB).
-
-Tìm kiếm bản chép lời gọi `GET /api/search/transcripts?q=...&page=...&page_size=20&project_id=...`; kết quả theo kiểu `{ items, total, projects? }`, mỗi dòng có `project_id`, `project_title`, `media_file_id`, `segment_no`, `start_ms`, `end_ms`, `segment_text` và tùy chọn `segment_id`, `speaker_name`. Bộ lọc dự án hiện khi có nhiều dự án trong phạm vi tìm kiếm. Backend phải giới hạn kết quả theo quyền truy cập dự án của tài khoản.
-
-Hồ sơ gọi `GET /api/users/me` và `PATCH /api/users/me` với `{ full_name }`; phản hồi dùng kiểu `User`. Cài đặt mật khẩu gọi `PATCH /api/auth/password` với `{ current_password, new_password }`. Các endpoint này cần được hỗ trợ bởi backend để lưu dữ liệu thật; frontend hiển thị lỗi API nếu máy chủ chưa triển khai.
-
-Thanh toán hiện vẫn có màn hình chờ bổ sung. Ô tìm kiếm trên header chuyển tới trang tìm kiếm bản chép lời; từ điển và tìm kiếm gọi API riêng. Hồ sơ cá nhân nằm tại `/profile`. Trang `/settings` có các tab thông tin chung, thành viên, thông báo, trạng thái xử lý và bảo mật. Tab thông tin chung đọc/cập nhật `/api/organizations/current`; tab xử lý đọc `/api/system/capabilities`; tab bảo mật đổi mật khẩu qua `/api/auth/password`. Thông báo cũng có trang riêng tại `/notifications`.
-
-Thông báo gọi `GET /api/notifications?unread_only=...&read_only=...&type_code=...&page=...&page_size=20`, `PATCH /api/notifications/{notification_id}/read` và `POST /api/notifications/read-all`. Danh sách theo kiểu `{ items, total, unread_count, notification_types? }`; mỗi mục có `notification_id`, `notification_type_code`, `title`, `message`, `created_at`, `read_at` và tùy chọn `project_id`, `project_title`, `media_file_id`, `start_ms`. Liên kết thông báo mở đúng dự án, tệp và thời điểm khi API cung cấp. Header đọc `user.unread_notification_count` nếu có trong phiên đăng nhập và đồng bộ số đếm sau khi tải/đọc thông báo. Backend phải giới hạn dữ liệu theo tài khoản hiện tại.
-
-Thẻ dự án dẫn tới `/projects/:projectId`. Chọn tệp nguồn để xem trước và bắt đầu xử lý; giao diện kiểm tra quyền sửa, khả năng máy chủ và tác vụ đang chạy trước khi cho gửi yêu cầu. Trạng thái tác vụ cập nhật mỗi 2 giây, đồng hồ xử lý cập nhật mỗi giây và dừng khi tác vụ kết thúc. API vẫn phải kiểm tra quyền và ngăn tác vụ trùng trên máy chủ.
-
-**Dấu mốc cá nhân** nằm dưới trình phát trong tab Tệp nguồn và Bản ghi. Sau khi tệp tải metadata, bấm **Đánh dấu thời điểm hiện tại**, nhập ghi chú rồi lưu. Bấm thời điểm của dấu mốc để tua đúng tệp; đổi nguồn sẽ tải danh sách riêng và bỏ form dấu mốc đang nhập. Người chỉ có quyền xem dự án vẫn tạo, sửa và xóa dấu mốc của mình. Tệp ảnh không có dấu mốc thời gian.
-
-Dấu mốc dùng `GET /api/projects/{id}/bookmarks?media_file_id={media_id}`, `POST /api/projects/{id}/bookmarks`, `PATCH /api/projects/{id}/bookmarks/{bookmark_id}` và `DELETE /api/projects/{id}/bookmarks/{bookmark_id}`. POST gửi `{ media_file_id, timestamp_ms, note }`; PATCH gửi `{ timestamp_ms, note }`. Thời điểm tính bằng mili giây, nằm trong thời lượng tệp khi đã biết; ghi chú tối đa 2.000 ký tự. Backend phải kiểm tra quyền truy cập dự án và chỉ trả/sửa dấu mốc của tài khoản hiện tại. Lỗi lưu giữ nguyên form, lỗi xóa giữ nguyên dấu mốc và có xác nhận trước khi xóa.
-
-Tab **Lịch sử xử lý** giữ bộ lọc tên tệp/mã tác vụ, trạng thái và trang trong URL. Tác vụ thành công có nút **Xem kết quả tác vụ**; bản ghi, OCR, biên bản và tệp tải xuống lấy từ lần xử lý đó, không thay bằng nguồn đang được chọn. Đây là màn hình đọc kết quả. Chỉnh sửa transcript, OCR và biên bản nằm trong các tab **Bản ghi**, **OCR** và **Biên bản**.
-
-Xử lý dùng `GET /api/system/capabilities`, `GET/POST /api/projects/{id}/jobs`, `GET /api/jobs/{id}`, `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/retry` và `GET /api/jobs/{id}/results`. Khi cần thanh toán, bảng xử lý chuyển các tùy chọn sang màn hình báo giá và xác nhận. Xem [luồng xử lý và điều kiện API](docs/PROCESSING.md).
-
-Nếu mở đường dẫn được bảo vệ khi chưa đăng nhập, ứng dụng chuyển tới `/login` và trở lại đúng đường dẫn, tham số và phần neo sau khi xác thực. Liên kết quản trị chỉ hiện theo vai trò; đường dẫn quản trị không phù hợp hiển thị từ chối truy cập. Đây là kiểm soát giao diện; API vẫn phải kiểm tra quyền ở máy chủ.
-
-Trên màn hình rộng tối đa 760px, sidebar chuyển thành menu đóng/mở. Menu hỗ trợ Escape, giới hạn focus, khóa cuộn nền và khôi phục focus khi đóng; có liên kết bỏ qua điều hướng để đến nội dung chính.
-
-Trong lúc gửi đăng nhập hoặc đăng ký, các trường và nút chuyển form bị khóa để dữ liệu hiển thị khớp với yêu cầu đang xử lý. Kiểm thử gửi form qua `requestSubmit()` để kiểm tra cả các ràng buộc `required`, email và mật khẩu, cùng trường hợp đăng ký đang chờ phản hồi.
-
-GitHub Actions chạy `npm ci`, `npm test` và `npm run build` khi mã frontend thay đổi trên nhánh `front-end` hoặc trong pull request.
-
-## Docker
-
-Build from the repository root with `docker build -t thanh-am-frontend ./frontend`. The image uses Node 24 to build and Nginx to serve the app, with same-origin API routing to `api:8000`. See [Docker deployment and container checks](docs/DOCKER.md) for network, cache, security and backend requirements.
-
-## Kết nối API
-
-Đây là frontend. Đăng nhập và tạo tài khoản thật cần máy chủ xác thực tương thích đang chạy. Vite chuyển tiếp `/api` tới `http://localhost:8000` theo `vite.config.ts`.
-
-| Yêu cầu | Nội dung gửi |
+| Thư mục | Chức năng |
 | --- | --- |
-| `POST /api/auth/register/otp` | `{ "email": "..." }` |
-| `POST /api/auth/register` | `{ "full_name": "...", "email": "...", "password": "...", "otp": "012345" }` |
-| `POST /api/auth/login` | `{ "email": "...", "password": "..." }` |
-| `POST /api/auth/refresh` | Khôi phục phiên qua cookie |
-| `POST /api/auth/logout` | Kết thúc phiên |
-| `POST /api/auth/forgot-password` | `{ "email": "..." }` |
-| `POST /api/auth/reset-password` | `{ "email": "...", "otp": "012345", "new_password": "..." }` |
-| `GET /api/dashboard` | Không có body; gửi access token qua header Bearer |
+| `auth` | Đăng nhập, đăng ký, đăng xuất và khôi phục phiên. |
+| `dashboard` | Tổng quan, dự án gần đây và hoạt động. |
+| `projects` | Dự án cá nhân/nhóm, nguồn, trình biên tập và xử lý. |
+| `companies` | Công ty, thành viên và quyền tham gia dự án nhóm. |
+| `admin` | Quản trị tài khoản, công ty, tác vụ, tệp và nhật ký theo quyền. |
+| `files` | Kho tệp, bộ lọc, chi tiết, xem trước và tải xuống có xác thực. |
+| `library` | Thư viện biên bản và phụ đề. |
+| `glossary` | Từ điển thuật ngữ theo quyền quản trị. |
+| `notifications` | Thông báo và trạng thái đã đọc. |
+| `payments` | Ví Redis cá nhân/doanh nghiệp, báo giá, gói nạp VNPAY, lịch sử và kết quả giao dịch. |
+| `profile` | Hồ sơ cá nhân và đổi mật khẩu. |
+| `search` | Tìm kiếm và mở nội dung theo quyền truy cập. |
+| `settings` | Cài đặt workspace, thành viên, thông báo và khả năng xử lý. |
 
-Đăng nhập và refresh trả `{ access_token, user }`, theo kiểu `Session` trong `src/shared/types.ts`. Access token giữ trong bộ nhớ; API client gửi cookie với `credentials: "include"`. API chịu trách nhiệm kiểm tra dữ liệu, quản lý tài khoản và cấp cookie phiên.
+Các tuyến chính gồm `/`, `/projects`, `/my-projects`, `/projects/:id`, `/search`, `/library/minutes`, `/library/subtitles`, `/files`, `/glossaries`, `/admin/*`, `/company`, `/settings`, `/profile`, `/notifications`, `/payments`, `/payments/history`, `/payments/:paymentId` và `/payment-result`. Truy cập thực tế phụ thuộc vai trò và quyền backend trả về.
 
-Dashboard dùng phản hồi `{ stats: { projects, ready, processing, duration_ms, storage_bytes }, projects: Project[], activities: Audit[] }`. Kiểu `Project` và `Audit` nằm trong `src/shared/types.ts`. Thời lượng là mili giây, dung lượng là byte; giao diện định dạng thành `HH:MM:SS` và đơn vị B/KB/MB/GB. Backend cần trả thống kê, dự án và hoạt động theo quyền truy cập của tài khoản, sắp xếp dự án và hoạt động mới nhất trước; frontend không tự suy diễn số liệu khi yêu cầu lỗi.
+Dự án có sáu tab qua tham số `tab`:
 
-Phân trang và xóa hoạt động cần backend có API tương thích và migration `012_activity_logs.sql`:
-
-| Yêu cầu | Phản hồi |
+| Giá trị | Nội dung |
 | --- | --- |
-| `GET /api/audit-logs?page=N&page_size=7` | `{ items: Audit[], total, deletable_total }`; mỗi dòng có `can_delete` |
-| `DELETE /api/audit-logs/{audit_log_id}` | `{ ok: true }` |
-| `DELETE /api/audit-logs` | `{ ok: true, deleted }`; áp dụng trên mọi trang trong phạm vi được phép |
+| `overview` | Tổng quan nguồn, thành viên, hoạt động và xử lý. |
+| `content` | Nguồn, upload, thu âm; sửa bản ghi hoặc văn bản OCR tùy loại dự án. |
+| `minutes` | Biên bản, chủ đề, quyết định, công việc và liên kết dấu thời gian. |
+| `exports` | Tệp xuất, phụ đề và video Vietsub. |
+| `members` | Thành viên và quyền dự án. |
+| `jobs` | Lịch sử, tiến độ và kết quả từng tác vụ. |
 
-Backend phải giới hạn dữ liệu theo tổ chức và kiểm tra lại quyền xóa hiện tại: log của bản thân, công ty thực sự đang sở hữu hoặc tổ chức do admin quản lý. Quyền xem dự án được chia sẻ không cho phép xóa log của cộng tác viên. Các cờ giao diện không thay thế kiểm tra quyền ở máy chủ. Đợt này chỉ công bố giao diện Dashboard; không kèm backend/migration hoặc thay đổi màn hình quản trị.
+Tham số `media` chọn tệp nguồn độc lập, ví dụ `/projects/<id>?tab=content&media=<media_id>`. Giữ nguồn đúng khi mở bản ghi, OCR, biên bản, phụ đề và kết quả cũ. Tệp kiểm thử `*.test.ts` và `*.test.tsx` nằm cạnh chức năng được kiểm tra.
 
-Lỗi import quản trị có trong commit nền `844b58d` đã được sửa ở `c2490ae`, bổ sung `AdminConsole` và `CompaniesPage` cùng các module liên quan. Nhánh hiện chạy toàn bộ test, typecheck và build với cấu hình TypeScript/CI chuẩn.
+## Các bản sửa được gộp
 
-Sau khi xác nhận OTP và đăng ký thành công, giao diện tự đăng nhập. Nếu đăng nhập thất bại, người dùng có thể thử lại. Mật khẩu đăng ký dài 10–128 ký tự, có ít nhất một chữ A–Z và một chữ số. Khi triển khai bản build, cấu hình máy chủ phục vụ `index.html` cho các đường dẫn giao diện và chuyển tiếp `/api` tới máy chủ xác thực.
+- Giữ đầy đủ router, trình biên tập, bảo vệ bản nháp, thu âm, upload tiếp tục, phân quyền và thanh toán của ứng dụng cục bộ.
+- Gộp cải tiến bố cục dashboard và điều hướng tương thích với toàn bộ ứng dụng.
+- Tiến độ tác vụ lấy từ máy chủ; đồng hồ hiển thị thời gian xử lý, không tự tăng phần trăm. Tác vụ đang chờ/chạy được thăm dò mỗi 2 giây.
+- Callback hoàn tất chỉ thông báo một lần cho mỗi lần xử lý thành công. Phản hồi thăm dò cũ không ghi đè trạng thái hủy/thử lại.
+- Lịch sử xử lý tải lại sau thay đổi; đổi dự án đóng kết quả đang xem. Kết quả và tệp tải xuống thuộc đúng tác vụ, không suy đoán từ nguồn hiện hành.
+- Giữ liên kết trình biên tập, xuất phụ đề và video Vietsub; không thay bằng các màn hình rút gọn của bản công bố.
 
-Kiểm thử frontend dùng phản hồi API giả lập, không tạo tài khoản trên máy chủ thật. Không kèm backend, cơ sở dữ liệu, `.env`, tài khoản thật hoặc thư mục cài đặt thư viện.
+Kiểm thử hồi quy nằm cùng mã nguồn. Kết quả bàn giao ngày 2026-11-16: 35 tệp kiểm thử, 303 kiểm thử đạt; typecheck và build đạt. [SOURCE_MANIFEST.json](SOURCE_MANIFEST.json) ghi nguồn đối chiếu và SHA-256 của các tệp trong bản chuyển giao. Chưa kiểm tra trình duyệt/backend thật hoặc build image Docker; không coi các báo cáo lịch sử là xác minh môi trường đang chạy.
 
-## Transcript editor: section 8, first delivery
+## API, quyền và dữ liệu
 
-Open a project and choose **Bản ghi** to read and edit the transcript for the selected audio/video source. The editor supports timestamp seeking, segment validation, add/split/merge/delete, speaker controls, saving with revision checks, and version history. Read-only projects keep editing controls disabled. Unsaved transcript or recording drafts are protected when leaving the page; active uploads remain mounted.
+HTTP client dùng đường dẫn cùng origin `/api`. Backend cung cấp tài liệu API tại `/docs` và `/openapi.json`. Token truy cập nằm trong bộ nhớ; khôi phục phiên dùng refresh cookie HttpOnly. Backend phải cấu hình origin và cookie phù hợp địa chỉ triển khai. Không đưa mật khẩu, khóa VNPAY hoặc token vào mã frontend.
 
-Search links using `?tab=content&media=<id>&t=<milliseconds>` open the matching transcript and seek the selected media after metadata loads. The dedicated transcript tab uses `?tab=transcript`.
+Backend quyết định quyền qua vai trò và các cờ như `can_manage`, `can_edit`, `can_invite`. Giao diện thanh toán gọi API ví/báo giá/giao dịch thực; khả năng tính phí và VNPAY phụ thuộc cấu hình backend. Kết quả thanh toán lấy từ máy chủ, không tin riêng tham số trả về trên URL.
 
-This delivery requires the matching transcript, speaker and media APIs. Personal bookmarks are included in section 8. Notifications are available in section 15; payment is tracked separately in section 17.
+Upload lưu ID phiên và metadata trong local storage. Sau khi tải lại trang, chọn lại cùng tệp để tiếp tục; trình duyệt không giữ nội dung tệp gốc trong local storage. Lưu hoặc bỏ bản nháp trước khi đổi/xóa nguồn. Xem trước và tải xuống dùng fetch có xác thực; tệp lớn có thể cần đáng kể bộ nhớ trình duyệt.
 
-## OCR: mục 9
+## Thu âm và chọn tệp
 
-Mở dự án, chọn tab **OCR** và tệp ảnh nguồn để đọc hoặc chỉnh sửa văn bản nhận dạng. URL `?tab=ocr&media=<id>` giữ đúng ảnh đã chọn; âm thanh/video không gọi API OCR. Người chỉ có quyền xem đọc được văn bản và lịch sử, không sửa được.
+Trong dự án Âm thanh/Bài giảng, mở tab nội dung để dùng **Thu âm trực tiếp**. Chrome/Edge cần micro, `MediaRecorder`, `SpeechRecognition` hoặc `webkitSpeechRecognition`, và localhost hoặc HTTPS. Chỉ thao tác bắt đầu mới xin quyền micro. Nhận dạng của trình duyệt có thể gửi âm thanh tới nhà cung cấp và cần mạng.
 
-OCR dùng `GET /api/projects/{id}/ocr?media_file_id={id}` và `GET /api/projects/{id}/ocr/versions?media_file_id={id}`. Lịch sử hiển thị từng bản chụp với revision, thời điểm và nội dung; không hỗ trợ khôi phục bản cũ. Chưa có OCR hiển thị trạng thái trống; lỗi tải có nút thử lại.
+Sau khi dừng, có thể nghe lại, sửa chữ, tải TXT/âm thanh hoặc dùng bản thu làm tệp nguồn rồi tải lên. Chữ trực tiếp là bản nháp trong bộ nhớ, chưa tự trở thành transcript dự án và không có dấu thời gian đủ tin cậy để xuất phụ đề. Chạy tác vụ backend để tạo bản ghi có thời gian, biên bản và phụ đề. Giới hạn thu là 60 phút hoặc khoảng 100 MiB, đồng thời tuân thủ giới hạn thấp hơn của máy chủ; nên tải bản thu xuống sớm.
 
-Lưu dùng `PATCH /api/ocr/{ocr_document_id}` với `{ revision, text }`; cho phép văn bản trống, tối đa 2.000.000 ký tự. Lỗi lưu, gồm xung đột `409`, giữ bản nháp. Tải lại khi đang sửa cần xác nhận bỏ nháp. Trong lúc lưu hoặc tải lại, nút lưu bị khóa. Khi bản nháp chưa lưu, đổi/xóa nguồn và cài đặt bị khóa; rời tab/trang hoặc đóng trang được bảo vệ như trình biên tập transcript. Upload và bản thu âm đang làm vẫn được bảo vệ khi chuyển tab.
+Vùng upload nhận kéo thả hoặc chọn một hay nhiều tệp từ máy tính, lọc theo loại Video/Hình ảnh/Âm thanh/Bài giảng. Tệp trống, sai loại hoặc quá giới hạn được báo lỗi. Các tệp hợp lệ được tải lần lượt; upload chia phần giữ cơ chế tạm dừng/tiếp tục và xác thực hiện có.
 
-Tác vụ xử lý hoàn tất tự tải OCR mới khi trình biên tập sạch. Nếu đang sửa, bản nháp được giữ; người dùng chủ động tải lại sau khi giữ nội dung cần thiết. Các kiểm thử dùng API giả lập; cần backend OCR tương thích để nhận dạng và lưu dữ liệu thật.
+## Docker và triển khai
 
+Docker build context là chính thư mục `frontend`:
 
-## Authentication and session delivery
+```powershell
+docker build -t thanh-am-frontend .
+```
 
-Part 2 includes email-OTP registration, sign-in, password recovery, session restoration and confirmed logout. See [the complete workflow, API contract, cancellation behavior and verification commands](docs/AUTHENTICATION.md). Existing upstream features remain in place; this update does not deploy a backend or configure live email delivery.
+Image dùng Node 24 để build rồi Nginx phục vụ `dist/`. `nginx.conf` bên trong thư mục này giữ SPA fallback, các header bảo mật, giới hạn body và proxy API của cấu hình gốc. Nginx chuyển `/api/`, `/docs` và `/openapi.json` đến `http://api:8000`; container backend phải có tên DNS `api` trên cùng Docker network. Ví dụ khi backend từ Compose gốc đang chạy trên network mặc định:
+
+```powershell
+docker run --rm -p 8080:80 --network thanh-am_default thanh-am-frontend
+```
+
+Nếu network/backend khác, điều chỉnh network hoặc địa chỉ upstream trong `nginx.conf`. Nginx cần phân giải được `api` khi khởi động. Khi dùng toàn bộ dự án `D:/HKDN`, service `web` trong `compose.yaml` đã dùng context `./frontend`; các service backend vẫn giữ cấu hình hiện có.
+
+Nếu triển khai `dist/` bằng web server khác, cần SPA fallback về `index.html`, proxy `/api` cùng origin, các header bảo mật tương đương và cookie backend phù hợp HTTPS/origin. Không mở `index.html` trực tiếp bằng `file://`.
+
+## Chuyển giao mã nguồn
+
+Sao chép mã nguồn, `package.json`, `package-lock.json`, cấu hình, `public/` nếu có và README này. Bỏ `node_modules/`, `dist/`, cache, coverage, log, `*.tsbuildinfo` và mọi tệp `.env` chứa bí mật; `.gitignore` và `.dockerignore` đã loại các nhóm này khỏi Git/Docker context. Máy nhận chạy `npm ci` để cài lại dependency theo lockfile.

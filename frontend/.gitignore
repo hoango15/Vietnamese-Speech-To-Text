@@ -1,4 +1,12 @@
 node_modules/
 dist/
 .npm-cache/
+.runtime/
+.codegraph/
 *.tsbuildinfo
+coverage/
+.vite/
+.env
+.env.*
+!.env.example
+*.log

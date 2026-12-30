@@ -8,7 +8,7 @@ vi.mock("../features/auth/AuthProvider", () => ({
   AuthProvider: ({ children }: { children: (ready: boolean) => ReactNode }) => children(true),
 }));
 vi.mock("../features/auth/LoginPage", () => {
-  return { LoginPage: () => { throw new TypeError("Failed to fetch dynamically imported module: /assets/removed.js"); } };
+  throw new TypeError("Failed to fetch dynamically imported module: /assets/removed.js");
 });
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 let root: ReturnType<typeof createRoot>;

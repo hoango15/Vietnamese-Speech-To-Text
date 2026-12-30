@@ -14,6 +14,3 @@ export function CompanyGuard() {
   const { user } = useAuth();
   return user?.user_role_code === "COMPANY_OWNER" ? <CompaniesPage /> : <Navigate to="/" replace />;
 }
-
-// Kiểm soát quyền truy cập và điều hướng vai trò quản trị
-

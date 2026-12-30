@@ -25,24 +25,26 @@ export function AuthProvider({
   const hadSession = useRef(false);
   const userId = session?.user.user_id;
   const [avatar, setAvatar] = useState<{ userId: string; url: string }>();
-  const [avatarRequest, setAvatarRequest] = useState<{ userId: string; revision: number }>();
+  const [avatarRevision, setAvatarRevision] = useState(0);
   useEffect(() => {
-    if (!userId || avatarRequest?.userId !== userId) return;
-    const controller = new AbortController();
+    if (!userId) return;
+    const request = new AbortController();
     let url: string | undefined;
-    api.blob("/users/me/avatar", { signal: controller.signal }).then(image => {
-      if (controller.signal.aborted || !image.size || !image.type.startsWith("image/")) return;
-      url = URL.createObjectURL(image);
-      setAvatar({ userId, url });
-    }).catch(() => {});
+    api.blob("/users/me/avatar", { signal: request.signal })
+      .then((image) => {
+        if (request.signal.aborted || !image.size) return;
+        url = URL.createObjectURL(image);
+        setAvatar({ userId, url });
+      })
+      .catch(() => {});
     return () => {
-      controller.abort();
+      request.abort();
       if (url) {
         URL.revokeObjectURL(url);
-        setAvatar(current => current?.url === url ? undefined : current);
+        setAvatar((current) => current?.url === url ? undefined : current);
       }
     };
-  }, [userId, avatarRequest]);
+  }, [userId, avatarRevision]);
   useEffect(() => {
     api.onSession = (value) => {
       if (value) setSessionEnded(false);
@@ -64,7 +66,7 @@ export function AuthProvider({
         user: session?.user ?? null,
         sessionEnded,
         avatarUrl: avatar?.userId === userId ? avatar?.url : undefined,
-        reloadAvatar: () => { if (userId) setAvatarRequest(old => ({ userId, revision: (old?.revision ?? 0) + 1 })); },
+        reloadAvatar: () => setAvatarRevision((revision) => revision + 1),
         update: (user) => setSession((old) => (old ? { ...old, user } : null)),
       }}
     >

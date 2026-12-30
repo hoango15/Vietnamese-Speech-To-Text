@@ -17,7 +17,8 @@ import {
   Subtitles,
 } from "lucide-react";
 import { api } from "../../../shared/api/client";
-import { mergeSegments, readingHint, reassignSpeaker, splitSegment, validateSegments } from "../lib/editor";
+import { mergeSegments, reassignSpeaker, splitSegment, validateSegments, readingHint } from "../lib/editor";
+import { useUnsavedChanges } from "../../../shared/hooks/useUnsavedChanges";
 import type { Capabilities, List, Project, Segment, Transcript, TranscriptVersion } from "../../../shared/types";
 import { date, time } from "../../../shared/lib/format";
 import { findTextMatches } from "../../../shared/lib/textSearch";
@@ -26,7 +27,6 @@ import { useAction } from "../../../shared/hooks/useAction";
 import { useFilterList } from "../../../shared/ui/ListFilters";
 import { useResource } from "../../../shared/hooks/useResource";
 import { SpeakersDialog } from "./SpeakersDialog";
-import "./transcript.css";
 
 const languageNames = new Intl.DisplayNames(["vi"], { type: "language" });
 
@@ -43,12 +43,16 @@ export function TranscriptEditor({
   mediaId,
   seek,
   reportDirty,
+  navigationDirty = false,
+  navigationLocked = false,
   onCreateSubtitles,
 }: {
   project: Project;
   mediaId?: string;
   seek: (ms: number) => void;
   reportDirty: (dirty: boolean) => void;
+  navigationDirty?: boolean;
+  navigationLocked?: boolean;
   onCreateSubtitles?: () => void;
 }) {
   const resource = useResource<Transcript>(
@@ -57,7 +61,7 @@ export function TranscriptEditor({
     ),
     versions = useFilterList<List<TranscriptVersion>>(
       `/projects/${project.project_id}/transcripts${mediaId ? "?media_file_id=" + encodeURIComponent(mediaId) : ""}`,
-      [["version_no", "Phiên bản", 1], ["created_at", "Ngày tạo", "date"]],
+      [["version_no","Phiên bản",1],["created_at","Ngày tạo","date"]],
     ),
     [transcript, setTranscript] = useState<Transcript | null>(null),
     [dirty, setDirty] = useState(false),
@@ -110,10 +114,7 @@ export function TranscriptEditor({
     setTranscript(resource.data);
     setDirty(false);
   }, [resource.data]);
-  useEffect(() => {
-    reportDirty(dirty);
-    return () => reportDirty(false);
-  }, [dirty, reportDirty]);
+  useUnsavedChanges(dirty, reportDirty, navigationDirty, navigationLocked);
   function updateSegments(segments: Segment[]) {
     if (transcript) {
       setTranscript({ ...transcript, segments });
@@ -161,7 +162,7 @@ export function TranscriptEditor({
             revision: transcript.revision,
             segments: transcript.segments.map(
               ({ segment_id, source_ids, start_ms, end_ms, segment_text, speaker_id }) => ({
-                ...(source_ids ? { source_ids } : {}),
+                ...(source_ids ? {source_ids} : {}),
                 ...(segment_id ? { segment_id } : {}),
                 start_ms,
                 end_ms,
@@ -188,7 +189,7 @@ export function TranscriptEditor({
               ? `${transcript.segments.length} đoạn · Phiên bản ${transcript.version_no} · Revision ${transcript.revision}`
               : "Văn bản có dấu thời gian từ nội dung nguồn"}
             {transcript?.language_code && <> · Ngôn ngữ: {languageName(transcript.language_code)}</>}
-            {dirty && <span className="unsaved"> · Chưa lưu</span>}
+            {dirty && <span className="unsaved"> · Lưu chỉnh sửa trước khi tải bản ghi.</span>}
           </p>
         </div>
         <div className="row-actions">
@@ -286,7 +287,7 @@ export function TranscriptEditor({
           {project.can_edit && capabilities.data?.grammar && <p className="provider-note">
             {localGrammar
               ? "Chỉnh khoảng trắng trước dấu câu trên máy chủ. Kết quả là bản nháp."
-              : "Sửa chính tả gửi nội dung đoạn được chọn tới Colab. Kết quả là bản nháp; kiểm tra trước khi lưu."}
+              : "Sửa chính tả gửi nội dung đoạn được chọn tới Colab. Kết quả là bản nháp."}
           </p>}
           {validation && <ErrorBox error={validation} />}
           {query && search.count === 0 && (
@@ -433,34 +434,34 @@ export function TranscriptEditor({
                   </label>
                   {segment.original_text && <p className="segment-original" lang="und"><small>Gốc</small><bdi>{segment.original_text}</bdi></p>}
                   <div className="segment-text">
-                    {matches && <div className="segment-highlight" aria-hidden="true" tabIndex={-1}>
-                      {matches.map((match, i) => <span key={match.start}>
-                        {segment.segment_text.slice(matches[i - 1]?.end ?? 0, match.start)}
-                        <mark ref={match.index === activeIndex ? activeMark : undefined}
-                          className={match.index === activeIndex ? "active-match" : undefined}>
-                          {segment.segment_text.slice(match.start, match.end)}
-                        </mark>
-                      </span>)}
-                      {segment.segment_text.slice(matches.at(-1)?.end)}
-                      {"\u200b"}
-                    </div>}
-                    <textarea
-                      id={"segment-" + index}
-                      rows={Math.max(
-                        2,
-                        Math.ceil(segment.segment_text.length / 85),
-                      )}
-                      readOnly={!project.can_edit || action.busy}
-                      value={segment.segment_text}
-                      onScroll={event => {
-                        const editor = event.currentTarget;
-                        const mirror = editor.previousElementSibling;
-                        if (mirror instanceof HTMLElement) mirror.scrollTop = editor.scrollTop;
-                      }}
-                      onChange={(event) =>
-                        change(index, { segment_text: event.target.value })
-                      }
-                    />
+                  {matches && <div className="segment-highlight" aria-hidden="true" tabIndex={-1}>
+                    {matches.map((match, i) => <span key={match.start}>
+                      {segment.segment_text.slice(matches[i - 1]?.end ?? 0, match.start)}
+                      <mark ref={match.index === activeIndex ? activeMark : undefined}
+                        className={match.index === activeIndex ? "active-match" : undefined}>
+                        {segment.segment_text.slice(match.start, match.end)}
+                      </mark>
+                    </span>)}
+                    {segment.segment_text.slice(matches.at(-1)?.end)}
+                    {"\u200b"}
+                  </div>}
+                  <textarea
+                    id={"segment-" + index}
+                    rows={Math.max(
+                      2,
+                      Math.ceil(segment.segment_text.length / 85),
+                    )}
+                    readOnly={!project.can_edit || action.busy}
+                    value={segment.segment_text}
+                    onScroll={event => {
+                      const editor = event.currentTarget;
+                      const mirror = editor.previousElementSibling;
+                      if (mirror instanceof HTMLElement) mirror.scrollTop = editor.scrollTop;
+                    }}
+                    onChange={(event) =>
+                      change(index, { segment_text: event.target.value })
+                    }
+                  />
                   </div>
                   {hint && <small className="muted">{hint}</small>}
                 </article>

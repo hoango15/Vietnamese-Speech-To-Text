@@ -20,7 +20,7 @@ export function splitSegment(segment: Segment): [Segment, Segment] {
   const middle = segment.start_ms + Math.max(1, Math.min(duration - 1, offset));
   return [
     { ...segment, end_ms: middle, segment_text: left },
-    { ...segment, ...(segment.original_text ? { source_ids: sourceIds(segment) } : {}), segment_id: undefined, start_ms: middle, segment_text: right },
+    { ...segment, ...(segment.original_text ? {source_ids: sourceIds(segment)} : {}), segment_id: undefined, start_ms: middle, segment_text: right },
   ];
 }
 
@@ -69,6 +69,9 @@ export function validateSegments(segments: Segment[], savedSegments: Segment[] =
       return `Đoạn ${i + 1}: thời gian chồng lấn với đoạn trước.`;
   }
   return "";
+}
+export function canCreateProject(role: string): boolean {
+  return role === "ADMIN" || role === "COMPANY_OWNER" || role === "MEMBER";
 }
 export function reassignSpeaker(
   segments: Segment[],

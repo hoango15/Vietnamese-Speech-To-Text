@@ -3,8 +3,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
-import { api } from "../../../shared/api/client";
 import { TranscriptEditor } from "./TranscriptEditor";
+import { api } from "../../../shared/api/client";
 import type { Project, Transcript, TranscriptVersion } from "../../../shared/types";
 import { NoticeProvider } from "../../../shared/ui/NoticeProvider";
 
@@ -39,6 +39,7 @@ async function mount(options: { grammar?: boolean; textProvider?: "local" | "col
 }
 
 it("corrects a segment as a draft and preserves timing/speaker until the user saves", async () => {
+  const download = vi.spyOn(api, "download").mockResolvedValue(undefined);
   const { host, writes } = await mount();
   const fix = host.querySelector<HTMLButtonElement>('[aria-label="Sửa chính tả đoạn 1"]');
   expect(fix).toBeTruthy();
@@ -47,10 +48,52 @@ it("corrects a segment as a draft and preserves timing/speaker until the user sa
   expect(host.querySelector<HTMLTextAreaElement>("#segment-0")!.value).toBe("Xin chào.");
   expect(writes).toEqual([{ url: "/api/projects/p1/fix-grammar", body: { text: "xin chao" } }]);
   const save = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Lưu bản ghi"))!;
+  const downloadButton = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Tải bản ghi"))!;
+  expect(downloadButton.disabled).toBe(true);
   expect(save.disabled).toBe(false);
   await act(async () => save.click());
   expect(writes[1]).toEqual({ url: "/api/transcripts/t1", body: { revision: 1,
     segments: [{ segment_id: "s1", start_ms: 125, end_ms: 1750, segment_text: "Xin chào.", speaker_id: "sp1" }] } });
+  expect(downloadButton.disabled).toBe(false);
+  await act(async () => downloadButton.click());
+  expect(download).toHaveBeenCalledWith("/transcripts/t2/download", "ban-ghi-v2.txt");
+});
+
+it("labels local punctuation cleanup and leaves a matching draft clean", async () => {
+  const { host, writes } = await mount({ textProvider: "local", response: Promise.resolve(Response.json({ text: "xin chao" })) });
+  const fix = host.querySelector<HTMLButtonElement>('[aria-label="Chỉnh dấu câu đoạn 1"]');
+  expect(fix).toBeTruthy();
+  expect(host.textContent).toContain("trên máy chủ");
+  await act(async () => fix!.click());
+  expect(writes).toEqual([{ url: "/api/projects/p1/fix-grammar", body: { text: "xin chao" } }]);
+  const save = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Lưu bản ghi"))!;
+  expect(save.disabled).toBe(true);
+});
+
+it("highlights every literal search match and cycles through occurrences", async () => {
+  const { host } = await mount();
+  const segment = host.querySelector<HTMLTextAreaElement>("#segment-0")!;
+  const search = host.querySelector<HTMLInputElement>('[aria-label="Tìm trong bản ghi"]')!;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(segment, "Chào. CHÀO.");
+    segment.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  function searchFor(value: string) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, value);
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  const count = () => host.querySelector(".segment-match-count")?.textContent?.trim();
+  await act(() => searchFor("chào."));
+  expect([...host.querySelectorAll("mark")].map(mark => mark.textContent.trim())).toEqual(["Chào.", "CHÀO."]);
+  expect(count()).toBe("1/2");
+  await act(() => host.querySelector<HTMLButtonElement>('[aria-label="Kết quả tiếp theo"]')!.click());
+  expect(count()).toBe("2/2");
+  expect(host.querySelector(".active-match")?.textContent?.trim()).toBe("CHÀO.");
+  await act(() => host.querySelector<HTMLButtonElement>('[aria-label="Kết quả tiếp theo"]')!.click());
+  expect(count()).toBe("1/2");
+  await act(() => searchFor("chào?"));
+  expect(count()).toBe("0/0");
+  expect(host.querySelectorAll("mark")).toHaveLength(0);
 });
 
 it("keeps newer edits when a grammar response arrives late", async () => {
@@ -127,31 +170,4 @@ it("labels unbound history and previews it without restoring or replacing select
  await act(async()=>[...host.querySelectorAll("button")].find(b=>b.textContent?.trim()==="Xem")!.click());
  expect(host.textContent).toContain("Legacy content");expect(writes).toEqual([]);
  expect(host.querySelector<HTMLTextAreaElement>("#segment-0")!.value).toBe("xin chao");
-});
-
-it("downloads saved transcript txt, highlights search matches, and labels local punctuation cleanup", async () => {
-  const download = vi.spyOn(api, "download").mockResolvedValue(undefined);
-  const { host } = await mount({ textProvider: "local", response: Promise.resolve(Response.json({ text: "xin chao" })) });
-  const downloadButton = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Tải bản ghi"))!;
-  expect(downloadButton.disabled).toBe(false);
-  await act(async () => downloadButton.click());
-  expect(download).toHaveBeenCalledWith("/transcripts/t1/download", "ban-ghi-v1.txt");
-  const fix = host.querySelector<HTMLButtonElement>('[aria-label="Chỉnh dấu câu đoạn 1"]');
-  expect(fix).toBeTruthy();
-  await act(async () => fix!.click());
-  expect(downloadButton.disabled).toBe(false);
-  const segment = host.querySelector<HTMLTextAreaElement>("#segment-0")!;
-  const search = host.querySelector<HTMLInputElement>('[aria-label="Tìm trong bản ghi"]')!;
-  await act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(segment, "Chào. CHÀO.");
-    segment.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "chào.");
-    search.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  expect([...host.querySelectorAll("mark")].map(mark => mark.textContent?.trim())).toEqual(["Chào.", "CHÀO."]);
-  expect(host.querySelector(".segment-match-count")?.textContent?.trim()).toBe("1/2");
-  await act(() => host.querySelector<HTMLButtonElement>('[aria-label="Kết quả tiếp theo"]')!.click());
-  expect(host.querySelector(".segment-match-count")?.textContent?.trim()).toBe("2/2");
 });

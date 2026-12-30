@@ -15,11 +15,11 @@ const project: Project = { project_id: "p1", project_title: "Họp", project_des
 afterEach(async () => { if (root) await act(() => root.unmount()); document.body.innerHTML = ""; vi.useRealTimers(); vi.unstubAllGlobals(); });
 async function mount(available: boolean, image = false, remote = false, options: {
   project?: Partial<Project>; disabled?: boolean; supported?: boolean; job?: Partial<Job>; jobError?: boolean; onComplete?: () => void;
-  history?: Partial<Job>[]; laterPageError?: boolean;
+  history?: Partial<Job>[]; laterPageError?: boolean; video?: boolean;
 } = {}) {
   const posts: Record<string, unknown>[] = [];
-  const media: Media = { media_file_id: "m1", project_id: "p1", mime_type: image ? "image/png" : "audio/wav",
-    media_kind_code: image ? "ORIGINAL_IMAGE" : "ORIGINAL_AUDIO", duration_ms: 60000, is_current: true,
+  const media: Media = { media_file_id: "m1", project_id: "p1", mime_type: image ? "image/png" : options.video ? "video/mp4" : "audio/wav",
+    media_kind_code: image ? "ORIGINAL_IMAGE" : options.video ? "ORIGINAL_VIDEO" : "ORIGINAL_AUDIO", duration_ms: 60000, is_current: true,
     file_name: "source", file_size_bytes: 10, created_at: "2026-11-04T00:00:00Z" };
   const job = { job_id: "j1", project_id: "p1", media_file_id: "m1", job_status_code: "QUEUED", progress_percent: 0,
     error_message: null, created_at: "2026-11-04T00:00:00Z", stages: [] };
@@ -53,14 +53,23 @@ async function chooseCount(host: HTMLElement, value: string) {
   expect(field).toBeTruthy();
   await act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value); field.dispatchEvent(new Event("input", { bubbles: true })); });
 }
-it("sends diarization opt-in and an optional speaker count to the actual job endpoint", async () => {
+it("defaults to diarization and sends an optional speaker count to the actual job endpoint", async () => {
   const { host, posts } = await mount(true);
   const checkbox = host.querySelector<HTMLInputElement>('[aria-label="Tự phân biệt người nói"]');
-  expect(checkbox).toBeTruthy();
-  await act(() => checkbox!.click());
+  expect(checkbox?.checked).toBe(true);
   await chooseCount(host, "2");
   await start(host);
   expect(posts).toEqual([{ media_file_id: "m1", is_minutes_requested: false, is_diarization_requested: true, expected_speaker_count: 2 }]);
+});
+
+it.each([true, false])("honors the video subtitle export option (%s)", async enabled => {
+  const { host, posts } = await mount(true, false, false, { video: true });
+  const checkbox = [...host.querySelectorAll("label")].find(label => label.textContent?.includes("Xuất phụ đề"))?.querySelector("input");
+  expect(checkbox?.checked).toBe(true);
+  if (!enabled) await act(() => checkbox?.click());
+  await start(host);
+  expect(posts).toHaveLength(1);
+  expect(posts[0].requested_exports).toEqual(enabled ? ["SRT", "VTT"] : undefined);
 });
 
 it.each(["QUEUED", "RUNNING"])("finds a selected source's %s job beyond the first history page", async status => {
@@ -82,9 +91,6 @@ it("blocks processing when a later active-job page fails to load", async () => {
 });
 it("blocks invalid speaker counts before submitting a job", async () => {
   const { host, posts } = await mount(true);
-  const checkbox = host.querySelector<HTMLInputElement>('[aria-label="Tự phân biệt người nói"]');
-  expect(checkbox).toBeTruthy();
-  await act(() => checkbox!.click());
   await chooseCount(host, "21");
   await start(host);
   expect(posts).toHaveLength(0);
@@ -100,6 +106,7 @@ it("keeps regular recognition usable when the worker cannot separate speakers", 
 });
 it("requires at least one audio processing option before creating a job", async () => {
   const { host, posts } = await mount(true);
+  await act(() => host.querySelector<HTMLInputElement>('[aria-label="Tự phân biệt người nói"]')!.click());
   await start(host);
   expect(posts).toHaveLength(0);
   expect(host.querySelector('[role="alert"]')).toBeTruthy();
@@ -113,7 +120,7 @@ it("does not offer or request speaker separation for OCR", async () => {
 
 it("shows the Colab destination before submitting audio for remote recognition", async () => {
   const { host, posts } = await mount(false, false, true);
-  expect(host.textContent).toContain("Âm thanh sẽ được gửi tới Colab");
+  expect(host.textContent).toContain("Lượt miễn phí có thể gửi âm thanh đến Colab");
   expect(posts).toHaveLength(0);
 });
 
@@ -167,4 +174,17 @@ it("keeps processing locked when another active job replaces the completed attem
   expect([...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Bắt đầu xử lý"))?.disabled).toBe(true);
   await start(host);
   expect(posts).toEqual([]);
+});
+
+it("removes the old checkout when the selected source changes", async () => {
+  const { host, media } = await mount(true);
+  const original = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, options?: RequestInit) => url === "/api/projects/p1/jobs" && options?.method === "POST"
+    ? Promise.resolve(Response.json({ detail: "Cần thanh toán" }, { status: 402 })) : original(url, options));
+  await start(host);
+  expect(host.querySelector('a[href^="/payments?"]')).not.toBeNull();
+  await act(async () => root.render(<MemoryRouter><NoticeProvider><ProcessPanel
+    project={project} media={{ ...media, media_file_id: "m2", file_name: "other.wav" }} onComplete={() => {}}
+  /></NoticeProvider></MemoryRouter>));
+  expect(host.querySelector('a[href^="/payments?"]')).toBeNull();
 });

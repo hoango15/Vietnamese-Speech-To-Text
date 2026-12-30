@@ -1,196 +1,185 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { ProjectsPage } from "./ProjectsPage";
+import { ProjectForm } from "./components/ProjectForm";
+import { CompaniesPage } from "../companies/CompaniesPage";
 import { AuthContext } from "../auth/AuthProvider";
 import { NoticeProvider } from "../../shared/ui/NoticeProvider";
 import { api } from "../../shared/api/client";
-import type { Company, Project, User } from "../../shared/types";
+import type { User } from "../../shared/types";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
-const user: User = {
-  user_id: "filter-user", email: "member@example.test", full_name: "Thành viên mẫu",
-  user_role_code: "MEMBER", is_active: true, created_at: "2026-11-30T00:00:00Z",
-};
-const project: Project = {
-  project_id: "bravo", project_title: "Bình minh", project_description: "",
-  language_code: "vi", project_scope: "PERSONAL", project_type: "AUDIO",
-  project_status_code: "READY", owner_user_id: user.user_id, owner_name: user.full_name,
-  created_at: user.created_at, updated_at: "2026-11-29T00:00:00Z", deleted_at: null,
-  can_manage: false, can_edit: false, member_count: 1,
-};
-const projects: Project[] = [
-  project,
-  { ...project, project_id: "charlie", project_title: "Cuộc họp", updated_at: "2026-11-30T00:00:00Z" },
-  { ...project, project_id: "alpha", project_title: "An nhiên", updated_at: "2026-11-28T00:00:00Z" },
-];
-let root: ReturnType<typeof createRoot> | undefined;
-type Handler = (path: string) => Response;
-
+const roots: ReturnType<typeof createRoot>[] = [];
+const user: User = { user_id: "admin", email: "admin@example.com", full_name: "Admin", user_role_code: "ADMIN", is_active: true, created_at: "2026-11-09T00:00:00Z" };
+const company = { company_id: "c21", company_name: "Công ty trang hai", owner_user_id: "owner", owner_name: "Owner", owner_email: "owner@example.com", member_count: 0, project_count: 0, created_at: user.created_at };
 afterEach(async () => {
-  if (root) await act(() => root!.unmount());
-  root = undefined;
-  api.setSession(null);
+  for (const root of roots.splice(0)) await act(() => root.unmount());
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
 });
-
-async function mount(path: string, personal = true, actor = user, handler: Handler = () => Response.json({ items: projects, total: 61 })) {
-  const queries: URLSearchParams[] = [];
-  api.setSession({ access_token: "test-filter-token", user: actor });
-  vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
-    expect(options.method ?? "GET").toBe("GET");
-    if (url.startsWith("/api/projects?")) queries.push(new URL(url, "http://local").searchParams);
-    return handler(url);
-  });
-  const host = document.createElement("div");
-  document.body.append(host);
-  root = createRoot(host);
-  const router = createMemoryRouter([{
-    path: "*", element: <AuthContext.Provider value={{ user: actor, update: () => {}, sessionEnded: false }}>
-      <NoticeProvider><ProjectsPage personal={personal} /></NoticeProvider>
-    </AuthContext.Provider>,
-  }], { initialEntries: [path] });
-  await act(async () => root!.render(<RouterProvider router={router} />));
-  return { host, router, queries };
+async function mount(content: ReactNode, path = "/projects", actor = user) {
+  api.setSession({ access_token: "token", user: actor });
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host); roots.push(root);
+  const router = createMemoryRouter([{ path: "*", element: <AuthContext.Provider value={{ user: actor, update: () => {}, sessionEnded: false }}><NoticeProvider>{content}</NoticeProvider></AuthContext.Provider> }], { initialEntries: [path] });
+  await act(async () => root.render(<RouterProvider router={router} />));
+  return { host, router };
 }
-
-function button(host: HTMLElement, text: string) {
-  const found = [...host.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.trim() === text);
-  expect(found, `Button ${text}`).toBeDefined();
-  return found!;
-}
-
-async function change(host: HTMLElement, label: string, value: string) {
-  const input = host.querySelector<HTMLInputElement | HTMLSelectElement>(`[aria-label="${label}"]`);
-  expect(input).not.toBeNull();
+const button = (scope: ParentNode, text: string) => [...scope.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.trim() === text)!;
+async function change(element: HTMLInputElement | HTMLSelectElement, value: string) {
+  expect(element).not.toBeNull();
   await act(() => {
-    const prototype = input instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLSelectElement.prototype;
-    Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(input, value);
-    input!.dispatchEvent(new Event(input instanceof HTMLInputElement ? "input" : "change", { bubbles: true }));
+    const prototype = element instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLSelectElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(element, value);
+    element.dispatchEvent(new Event(element instanceof HTMLInputElement ? "input" : "change", { bubbles: true }));
   });
 }
 
-it.each([
-  { sort: "title", selected: "title", titles: ["An nhiên", "Bình minh", "Cuộc họp"] },
-  { sort: "recent", selected: "recent", titles: ["Cuộc họp", "Bình minh", "An nhiên"] },
-  { sort: "unknown", selected: "recent", titles: ["Cuộc họp", "Bình minh", "An nhiên"] },
-])("restores URL filters and orders the current page for sort=$sort", async ({ sort, selected, titles }) => {
-  const { host, queries } = await mount(`/my-projects?project_type=AUDIO&status=READY&q=hop&sort=${sort}&page=2`);
-  expect(Object.fromEntries(queries.at(-1)!)).toEqual({
-    q: "hop", status: "READY", deleted: "false", page: "2", page_size: "20",
-    scope: "PERSONAL", owned: "true", project_type: "AUDIO",
-  });
-  expect(host.querySelector<HTMLInputElement>('[aria-label="Tìm kiếm dự án"]')?.value).toBe("hop");
-  expect(host.querySelector<HTMLSelectElement>('[aria-label="Lọc trạng thái"]')?.value).toBe("READY");
-  expect(host.querySelector<HTMLSelectElement>('[aria-label="Sắp xếp"]')?.value).toBe(selected);
-  expect([...host.querySelectorAll("tbody .table-project strong")].map(node => node.textContent)).toEqual(titles);
-});
-
-it("resets pagination while preserving filters through status, search and trash changes", async () => {
-  const { host, router, queries } = await mount("/my-projects?project_type=IMAGE&page=3&status=READY&deleted=true&sort=title&q=ban");
-  await change(host, "Lọc trạng thái", "DRAFT");
-  expect(Object.fromEntries(queries.at(-1)!)).toEqual({
-    q: "ban", status: "DRAFT", deleted: "true", page: "1", page_size: "20",
-    scope: "PERSONAL", owned: "true", project_type: "IMAGE",
-  });
-  await change(host, "Tìm kiếm dự án", "họp & kế hoạch");
-  expect(queries.at(-1)?.get("q")).toBe("họp & kế hoạch");
-  await act(() => button(host, "Về dự án").click());
-  expect(Object.fromEntries(queries.at(-1)!)).toEqual({
-    q: "họp & kế hoạch", status: "DRAFT", deleted: "false", page: "1", page_size: "20",
-    scope: "PERSONAL", owned: "true", project_type: "IMAGE",
-  });
-  expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
-    project_type: "IMAGE", page: "1", status: "DRAFT", deleted: "false", sort: "title", q: "họp & kế hoạch",
-  });
-});
-
-it("removes cleared search and status filters without losing the selected project type", async () => {
-  const { host, router, queries } = await mount("/my-projects?project_type=AUDIO&page=2&status=READY&sort=title&q=hop");
-  await change(host, "Tìm kiếm dự án", "");
-  expect(new URLSearchParams(router.state.location.search).has("q")).toBe(false);
-  expect(queries.at(-1)?.get("status")).toBe("READY");
-  await change(host, "Lọc trạng thái", "");
-  expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
-    project_type: "AUDIO", page: "1", sort: "title",
-  });
-  expect(Object.fromEntries(queries.at(-1)!)).toEqual({
-    q: "", status: "", deleted: "false", page: "1", page_size: "20",
-    scope: "PERSONAL", owned: "true", project_type: "AUDIO",
-  });
-});
-
-it("keeps active filters when moving between pages", async () => {
-  const { host, router, queries } = await mount("/my-projects?project_type=AUDIO&page=2&status=READY&deleted=true&sort=title&q=hop");
-  await act(() => button(host, "Sau").click());
-  expect(Object.fromEntries(queries.at(-1)!)).toEqual({
-    q: "hop", status: "READY", deleted: "true", page: "3", page_size: "20",
-    scope: "PERSONAL", owned: "true", project_type: "AUDIO",
-  });
-  expect(new URLSearchParams(router.state.location.search).get("sort")).toBe("title");
-  await act(() => button(host, "Trước").click());
-  expect(queries.at(-1)?.get("page")).toBe("2");
-  expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
-    project_type: "AUDIO", page: "2", status: "READY", deleted: "true", sort: "title", q: "hop",
-  });
-});
-
-it("preserves other filters when applying and clearing admin company and scope choices", async () => {
-  const company: Company = {
-    company_id: "sample-company", company_name: "Công ty mẫu", owner_user_id: "sample-owner",
-    owner_name: "Chủ công ty mẫu", owner_email: "owner@example.test",
-    member_count: 2, project_count: 3, created_at: user.created_at,
-  };
-  const { host, router, queries } = await mount(
-    "/projects?scope=TEAM&page=3&status=READY&deleted=true&sort=title&q=hop", false,
-    { ...user, user_role_code: "ADMIN" },
-    path => {
-      if (path.startsWith("/api/companies?")) return Response.json({ items: [company], total: 1 });
-      if (path.startsWith("/api/projects?")) return Response.json({ items: projects, total: 61 });
-      throw new Error(`Unexpected request: ${path}`);
-    },
-  );
-  await change(host, "Lọc công ty", "sample-company");
-  expect(Object.fromEntries(queries.at(-1)!)).toEqual({
-    q: "hop", status: "READY", deleted: "true", page: "1", page_size: "20",
-    scope: "TEAM", company_id: "sample-company",
-  });
-  await act(() => button(host, "Dự án cá nhân").click());
-  expect(queries.at(-1)?.get("scope")).toBe("PERSONAL");
-  expect(queries.at(-1)?.get("company_id")).toBe("sample-company");
-  await change(host, "Lọc công ty", "");
-  expect(new URLSearchParams(router.state.location.search).has("company_id")).toBe(false);
-  expect(queries.at(-1)?.has("company_id")).toBe(false);
-  await act(() => button(host, "Tất cả dự án").click());
-  expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
-    page: "1", status: "READY", deleted: "true", sort: "title", q: "hop",
-  });
-  expect(Object.fromEntries(queries.at(-1)!)).toEqual({
-    q: "hop", status: "READY", deleted: "true", page: "1", page_size: "20",
-  });
-});
-
-it("does not load the admin company selector for a regular member", async () => {
-  const requests: string[] = [];
-  const { host } = await mount("/projects", false, user, path => {
-    requests.push(path);
+it("commits Vietnamese search once after composition", async () => {
+  const queries: string[] = [];
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (path.startsWith("/api/projects?")) queries.push(new URL(path, "http://local").searchParams.get("q")!);
     return Response.json({ items: [], total: 0 });
   });
-  expect(host.querySelector('[aria-label="Lọc công ty"]')).toBeNull();
-  expect(requests.some(path => path.startsWith("/api/companies?"))).toBe(false);
+  const { host, router } = await mount(<ProjectsPage personal />, "/my-projects?page=3");
+  const field = host.querySelector<HTMLInputElement>('[aria-label="Tìm kiếm dự án"]')!;
+  await act(() => field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
+  await change(field, "Du");
+  await change(field, "Dự án");
+  expect(queries).toEqual([""]);
+  await act(() => field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "Dự án" })));
+  expect(queries).toEqual(["", "Dự án"]);
+  expect(new URLSearchParams(router.state.location.search).get("page")).toBe("1");
 });
 
-it("ignores company filters on the admin's personal project list", async () => {
-  const { host, queries } = await mount(
-    "/my-projects?scope=TEAM&company_id=foreign&status=READY", true,
-    { ...user, user_role_code: "ADMIN" },
-  );
-  expect(host.querySelector('[aria-label="Lọc công ty"]')).toBeNull();
-  expect(Object.fromEntries(queries.at(-1)!)).toEqual({
-    q: "", status: "READY", deleted: "false", page: "1", page_size: "20",
-    scope: "PERSONAL", owned: "true",
+it("restores personal list filters from URL and keeps ownership enforced after changing type", async () => {
+  const queries: URLSearchParams[] = [];
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (path.startsWith("/api/projects?")) queries.push(new URL(path, "http://local").searchParams);
+    return Response.json({ items: [], total: 0 });
   });
+  const { host, router } = await mount(<ProjectsPage personal />, "/my-projects?scope=TEAM&company_id=foreign&project_type=IMAGE&page=3&status=READY&deleted=true&sort=title&q=abc");
+  const first = queries.at(-1)!;
+  expect(Object.fromEntries(first)).toMatchObject({ scope: "PERSONAL", owned: "true", project_type: "IMAGE", page: "3", status: "READY", deleted: "true", q: "abc" });
+  expect(first.has("company_id")).toBe(false);
+  expect(host.querySelector<HTMLSelectElement>('[aria-label="Sắp xếp"]')?.value).toBe("title");
+  expect(button(host, "Hình ảnh").getAttribute("aria-pressed")).toBe("true");
+  await act(() => button(host, "Âm thanh").click());
+  expect(Object.fromEntries(queries.at(-1)!)).toMatchObject({ scope: "PERSONAL", owned: "true", project_type: "AUDIO", page: "1", status: "READY", deleted: "true" });
+  const current = new URLSearchParams(router.state.location.search);
+  expect(current.get("project_type")).toBe("AUDIO");
+  expect(current.get("page")).toBe("1");
+  await change(host.querySelector<HTMLSelectElement>('[aria-label="Lọc trạng thái"]')!, "DRAFT");
+  await change(host.querySelector<HTMLSelectElement>('[aria-label="Sắp xếp"]')!, "recent");
+  await act(() => button(host, "Về dự án").click());
+  expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toMatchObject({ status: "DRAFT", sort: "recent", deleted: "false", page: "1" });
+});
+
+it("paginates and searches companies without losing a selected form value", async () => {
+  const queries: URLSearchParams[] = [], saved: unknown[] = [];
+  vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
+    if (path === "/api/projects") { saved.push(JSON.parse(String(options.body))); return Response.json({ project_id: "new" }); }
+    const query = new URL(path, "http://local").searchParams; queries.push(query);
+    return Response.json({ items: query.get("page") === "2" ? [company] : [], total: 21 });
+  });
+  await mount(<ProjectForm onClose={() => {}} onSaved={() => {}} />);
+  const dialog = document.querySelector("dialog")!;
+  await change(dialog.querySelector<HTMLSelectElement>('[name="project_scope"]')!, "TEAM");
+  const select = dialog.querySelector<HTMLSelectElement>('[name="company_id"]')!;
+  expect(select.required).toBe(true);
+  expect(select.checkValidity()).toBe(false);
+  await act(() => button(dialog, "Sau").click());
+  expect(saved).toEqual([]);
+  expect(Object.fromEntries(queries.at(-1)!)).toMatchObject({ page: "2", page_size: "20" });
+  await change(select, "c21");
+  await change(dialog.querySelector<HTMLInputElement>('[aria-label="Tìm công ty để chọn"]')!, "khác");
+  expect(Object.fromEntries(queries.at(-1)!)).toMatchObject({ page: "1", q: "khác" });
+  expect(select.value).toBe("c21");
+  expect(select.selectedOptions[0].textContent).toBe(company.company_name);
+  await change(dialog.querySelector<HTMLInputElement>('[name="project_title"]')!, "Dự án");
+  await act(() => dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(saved).toEqual([expect.objectContaining({ company_id: "c21", project_scope: "TEAM" })]);
+});
+
+it("keeps an overlong project title editable and saves the corrected title", async () => {
+  const save = vi.fn(async (_path: string, _options: RequestInit) => Response.json({ project_id: "new" }));
+  vi.stubGlobal("fetch", save);
+  await mount(<ProjectForm initialScope="PERSONAL" onClose={() => {}} onSaved={() => {}} />);
+  const dialog = document.querySelector("dialog")!;
+  const title = dialog.querySelector<HTMLInputElement>('[name="project_title"]')!;
+  const submit = () => act(() => dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  const allowed = "🎙".repeat(299);
+  await change(title, allowed + "a");
+  expect(dialog.querySelector('[role="alert"]')?.textContent).toContain("Tên quá dài");
+  expect(dialog.querySelector('[role="alert"]')?.textContent).toContain("300 ký tự");
+  await submit();
+  expect(save).not.toHaveBeenCalled();
+  expect(title.value).toBe(allowed + "a");
+  await change(title, allowed);
+  expect(dialog.querySelector('[role="alert"]')).toBeNull();
+  await submit();
+  expect(save).toHaveBeenCalledOnce();
+  expect(JSON.parse(String(save.mock.calls[0][1].body)).project_title).toBe(allowed);
+});
+
+it("creates personal projects from the personal list for owners who already have a company", async () => {
+  const saved: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
+    if (path === "/api/projects" && options.method === "POST") { saved.push(JSON.parse(String(options.body))); return Response.json({ project_id: "personal" }); }
+    return Response.json({ items: [], total: 0 });
+  });
+  const owner: User = { ...user, user_role_code: "COMPANY_OWNER", company_id: "owned-company" };
+  const { host } = await mount(<ProjectsPage personal />, "/my-projects", owner);
+  await act(() => button(host, "Tạo dự án").click());
+  const dialog = document.querySelector("dialog")!;
+  expect(dialog.querySelector<HTMLSelectElement>('[name="project_scope"]')?.value).toBe("PERSONAL");
+  await change(dialog.querySelector<HTMLInputElement>('[name="project_title"]')!, "Dự án riêng");
+  await act(() => dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(saved).toEqual([expect.objectContaining({ project_scope: "PERSONAL", project_type: "VIDEO" })]);
+  expect(saved[0]).not.toHaveProperty("company_id");
+});
+
+it("requests eligible owners before paging and submits a choice from a later page", async () => {
+  const queries: URLSearchParams[] = [], saved: unknown[] = [];
+  vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
+    if (path.startsWith("/api/users?")) {
+      const query = new URL(path, "http://local").searchParams; queries.push(query);
+      return Response.json({ items: query.get("page") === "2" ? [{ ...user, user_id: "owner21", user_role_code: "COMPANY_OWNER", full_name: "Chủ trang hai", company_id: null }] : [], total: 21 });
+    }
+    if (path === "/api/companies" && options.method === "POST") { saved.push(JSON.parse(String(options.body))); return Response.json(company); }
+    if (path === "/api/auth/me") return Response.json(user);
+    return Response.json({ items: [], total: 0 });
+  });
+  const { host } = await mount(<CompaniesPage />);
+  await act(() => button(host, "Tạo công ty").click());
+  const dialog = document.querySelector("dialog")!;
+  expect(Object.fromEntries(queries[0])).toMatchObject({ available_company_owner: "true", page_size: "20", page: "1" });
+  await act(() => button(dialog, "Sau").click());
+  await change(dialog.querySelector<HTMLSelectElement>('[name="owner_user_id"]')!, "owner21");
+  await change(dialog.querySelector<HTMLInputElement>('[aria-label="Tìm chủ công ty bằng email"]')!, "khác");
+  expect(queries.at(-1)?.get("q")).toBe("khác");
+  expect(dialog.querySelector<HTMLSelectElement>('[name="owner_user_id"]')?.value).toBe("owner21");
+  await change(dialog.querySelector<HTMLInputElement>('[name="company_name"]')!, "Công ty mới");
+  await act(() => dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(saved).toEqual([{ company_name: "Công ty mới", owner_user_id: "owner21" }]);
+});
+
+it("retries selector failures without submitting its surrounding form", async () => {
+  let fail = true;
+  const saved: unknown[] = [];
+  vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
+    if (path === "/api/projects") saved.push(options.body);
+    return fail ? Response.json({ detail: "Không tải được công ty" }, { status: 500 }) : Response.json({ items: [company], total: 1 });
+  });
+  await mount(<ProjectForm onClose={() => {}} onSaved={() => {}} />);
+  const dialog = document.querySelector("dialog")!;
+  await change(dialog.querySelector<HTMLSelectElement>('[name="project_scope"]')!, "TEAM");
+  expect(dialog.querySelector('[role="alert"]')?.textContent).toContain("Không tải được công ty");
+  fail = false;
+  await act(() => button(dialog, "Thử lại").click());
+  expect(saved).toEqual([]);
+  expect(dialog.querySelector('option[value="c21"]')?.textContent).toBe(company.company_name);
 });

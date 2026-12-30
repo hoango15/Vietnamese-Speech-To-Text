@@ -1,16 +1,17 @@
+import { collectPages, useFilters } from "../../shared/ui/ListFilters";
 import { ArrowUp, AudioLines, FolderOpen, MessageCircle, Paperclip, Pencil, Plus, Square, Trash2, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../../shared/api/client";
 import { useResource } from "../../shared/hooks/useResource";
 import type { List, Project } from "../../shared/types";
 import { ErrorBox, Loading } from "../../shared/ui/components";
-import { useFilters } from "../../shared/ui/ListFilters";
 import { assistantError, CitationList, isAssistantAccessError, MessageCard } from "./MessageCard";
 import type { Capabilities, Conversation, ConversationDetail, Scope } from "./types";
-import { GuidePanel } from "./GuidePanel";
-import { GuideChat } from "../help/GuideChat";
-import { useAuth } from "../auth/AuthProvider";
 import "./assistant.css";
+import { GuideChat } from "../help/GuideChat";
+import { isGuideQuestion } from "../help/guides";
+import { useAuth } from "../auth/AuthProvider";
 
 const paths = "/assistant/conversations";
 const suggestions = ["So sánh gói nạp cá nhân và công ty", "Tư vấn gói nạp cho 30 giờ", "Cách ghi cuộc họp Google Meet", "Hướng dẫn upload", "Xem dự án của tôi", "Tạo dự án"];
@@ -23,77 +24,20 @@ type Turn = { content: string; request_id: string; creationId: string; conversat
 type Work = "send" | "create" | "delete" | "edit";
 type Editor = { text: string; messageId?: string };
 
-type HistoryCursor = { created_at: string; conversation_id: string };
-type HistoryPage = List<Conversation> & { next_cursor?: HistoryCursor | null };
-
-function useConversationHistory(path: string) {
-  const first = useResource<HistoryPage>(path);
-  const [more, setMore] = useState<HistoryPage | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [moreError, setMoreError] = useState<unknown>(null);
-  const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => pending.current?.abort(), []);
-  const data = more ?? first.data;
-
-  function reset() {
-    pending.current?.abort();
-    pending.current = null;
-    setMore(null);
-    setLoadingMore(false);
-    setMoreError(null);
-  }
-
-  async function loadMore() {
-    if (pending.current || !data?.next_cursor) return;
-    const controller = new AbortController();
-    pending.current = controller;
-    setLoadingMore(true);
-    setMoreError(null);
-    const query = new URLSearchParams({ before_created_at: data.next_cursor.created_at,
-      before_id: data.next_cursor.conversation_id });
-    try {
-      const page = await api.request<HistoryPage>(path + "&" + query, { signal: controller.signal });
-      if (controller.signal.aborted) return;
-      const seen = new Set(data.items.map(item => item.conversation_id));
-      setMore({ ...page, items: [...data.items, ...page.items.filter(item => !seen.has(item.conversation_id))] });
-    } catch (failure) {
-      if (!controller.signal.aborted) setMoreError(failure);
-    } finally {
-      if (pending.current === controller) {
-        pending.current = null;
-        setLoadingMore(false);
-      }
-    }
-  }
-
-  return { ...first, data, loadingMore, moreError: Boolean(moreError), loadMore,
-    errorCause: isAssistantAccessError(moreError) ? moreError : first.errorCause,
-    reload: () => { reset(); first.reload(); },
-    setData: (value: HistoryPage) => { reset(); first.setData(value); } };
-}
-
-function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?: string; guideProjectId?: string; onClose: () => void }) {
-  const [guidesOpen, setGuidesOpen] = useState(true);
-  const [helpQuestion, setHelpQuestion] = useState<string | null>(null);
-  const helpId = useId();
-  const { user } = useAuth();
-  const guidesId = useId();
+function ConversationPanel({ projectId, onClose, admin, openGuide }: { projectId?: string; onClose: () => void; admin: boolean; openGuide: (question: string) => void }) {
   const scope: Scope = projectId ? "PROJECT" : "SUPPORT";
   const scopeQuery = new URLSearchParams({ scope, ...(projectId ? { project_id: projectId } : {}) });
-  const view = useFilters([["title", "Tên hội thoại"], ["updated_at", "Cập nhật", "date"]]);
-  const history = useConversationHistory(paths + "?order=created&" + scopeQuery.toString());
-  const historyAccessLost = isAssistantAccessError(history.errorCause);
+  const view = useFilters([["title","Tên hội thoại"],["updated_at","Cập nhật","date"]]);
+  const history = useResource<List<Conversation>>(paths + "?" + scopeQuery.toString(), false, view.filtering ? collectPages<List<Conversation>> : undefined);
   const matchesScope = (item: Conversation) => item.scope === scope && (item.project_id ?? undefined) === projectId;
-  const conversations = historyAccessLost ? [] : (history.data?.items ?? []).filter(matchesScope);
+  const conversations = (history.data?.items ?? []).filter(matchesScope);
   const [selected, setSelected] = useState<string>();
   const id = selected ?? conversations[0]?.conversation_id;
   const detail = useResource<ConversationDetail>(id ? conversationUrl(id) : null);
   const [updated, setUpdated] = useState<ConversationDetail | null>(null);
   const [accessError, setAccessError] = useState("");
   const latest = updated?.conversation_id === id ? updated : detail.data;
-  const detailAccessLost = isAssistantAccessError(detail.errorCause);
-  const detailError = updated?.conversation_id === id && !detailAccessLost ? "" : detail.error;
-  const conversation = !historyAccessLost && !accessError && !detailError && latest && latest.conversation_id === id && matchesScope(latest) ? latest : null;
+  const conversation = !accessError && !detail.error && latest && latest.conversation_id === id && matchesScope(latest) ? latest : null;
   const [draft, setDraft] = useState("");
   const [editor, setEditor] = useState<Editor>();
   const [retry, setRetry] = useState<Turn | null>(null);
@@ -106,13 +50,9 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
   const log = useRef<HTMLDivElement>(null);
 
   useEffect(() => () => request.current?.abort(), []);
-  const accessFailure = historyAccessLost ? history.errorCause : detail.errorCause;
   useEffect(() => {
-    if (isAssistantAccessError(accessFailure)) showAccessLost(accessFailure);
-  }, [accessFailure]);
-  useEffect(() => {
-    if (log.current) log.current.scrollTop = guidesOpen ? 0 : log.current.scrollHeight;
-  }, [conversation?.items.length, id, busy, deletePrompt, error, accessError, detail.error, history.error, guidesOpen]);
+    if (log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [conversation?.items.length, id, busy, deletePrompt, error, accessError, detail.error, history.error]);
 
   function choose(next?: string) {
     setSelected(next);
@@ -159,8 +99,6 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
     setError("");
     setAccessError(assistantError(failure));
     setUpdated(null);
-    setDeletePrompt(false);
-    history.setData({ items: [], total: 0 });
     detail.setData(null);
   }
 
@@ -173,8 +111,8 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
     setUpdated(null);
     detail.setData(null);
     setAccessError("");
-    history.reload();
     if (id) detail.reload();
+    else history.reload();
   }
 
   async function create(requestId: string, signal: AbortSignal) {
@@ -212,7 +150,6 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
   async function send(turn: Turn) {
     const controller = start("send");
     if (!controller) return;
-    setGuidesOpen(false);
     setRetry(turn);
     try {
       let conversationId = turn.conversationId;
@@ -245,6 +182,11 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
     event.preventDefault();
     const content = draft.trim();
     if (!content || content.length > 4000 || retry || busy) return;
+    if (isGuideQuestion(content, admin)) {
+      setDraft("");
+      openGuide(content);
+      return;
+    }
     void send({ content, request_id: crypto.randomUUID(), creationId: createId.current ?? crypto.randomUUID(), conversationId: id });
   }
 
@@ -290,27 +232,18 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
   }
 
   const loading = (history.loading && !history.data) || (detail.loading && !conversation);
-  const ready = !loading && (!id || Boolean(conversation)) && !accessError && !historyAccessLost && !history.error;
+  const ready = !loading && (!id || Boolean(conversation)) && !accessError && !history.error;
   return <>
-    <div className="assistant-guide-toolbar">
-      <button type="button" className="assistant-suggestion" aria-expanded={guidesOpen} aria-controls={guidesId}
-        onClick={() => setGuidesOpen(value => !value)}>Hướng dẫn</button>
-      <button type="button" className="assistant-suggestion" aria-expanded={helpQuestion !== null} aria-controls={helpId}
-        onClick={() => setHelpQuestion(value => value === null ? "" : null)}>Hướng dẫn thao tác</button>
-      <span className="muted">Hỏi đáp và hướng dẫn miễn phí</span>
-    </div>
-    {helpQuestion !== null && <div id={helpId}><GuideChat question={helpQuestion} admin={user?.user_role_code === "ADMIN"}
-      ask={setHelpQuestion} onClose={onClose} /></div>}
     {(view.filtering || conversations.length > 1) && view.filters}
-    <div className="assistant-history">
+      <div className="assistant-history">
       <label>
         <MessageCircle size={16} aria-hidden="true" />
         <span className="sr-only">Hội thoại</span>
-        <select title="Hội thoại mới tạo trước" value={id ?? ""} disabled={Boolean(busy) || !conversations.length} onChange={event => choose(event.target.value)}>
-          {id && !conversations.some(item => item.conversation_id === id) && <option value={id}>{conversation?.title ?? "Hội thoại"}</option>}
+        <select value={id ?? ""} disabled={Boolean(busy) || !conversations.length} onChange={event => choose(event.target.value)}>
+          {id && !conversations.some(item => item.conversation_id === id) && <option value={id}>Hội thoại mới</option>}
           {!id && <option value="">Chưa có hội thoại</option>}
           {conversations.filter(item => item.conversation_id === id || view.matches(item)).map(item => <option key={item.conversation_id} value={item.conversation_id}>
-            {updated?.conversation_id === item.conversation_id ? updated.title : item.title}
+            {conversation?.conversation_id === item.conversation_id ? conversation.title : item.title}
           </option>)}
         </select>
       </label>
@@ -321,15 +254,7 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
       {id && <button type="button" className="assistant-control" aria-label="Xóa hội thoại" title="Xóa hội thoại"
         disabled={Boolean(busy)} onClick={() => setDeletePrompt(true)}><Trash2 size={16} /></button>}
     </div>
-    {history.data?.next_cursor && <div className="assistant-actions">
-      <button type="button" className="button small secondary" disabled={history.loadingMore || Boolean(busy) || history.loading}
-        onClick={() => void history.loadMore()}>{history.loadingMore ? "Đang tải hội thoại…"
-          : history.moreError ? "Thử tải thêm lại" : "Tải thêm hội thoại"}</button>
-    </div>}
-    {history.moreError && <p role="alert">Không thể tải thêm hội thoại.</p>}
-    {history.data && !history.data.next_cursor && !history.loading && <p className="muted" role="status">Đã tải hết hội thoại.</p>}
     <div className="assistant-log" ref={log} role="log" aria-label="Tin nhắn" tabIndex={0}>
-      <GuidePanel id={guidesId} expanded={guidesOpen} projectId={guideProjectId} onNavigate={onClose} />
       {loading && <Loading />}
       {ready && !busy && !conversation?.items.length && <div className="assistant-starters">
         <span className="assistant-greeting-icon"><AudioLines size={27} /></span>
@@ -364,11 +289,12 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
           <strong>Bạn</strong><p className="assistant-text">{retry.content}</p>
         </article>}
         <div className="assistant-waiting" role="status">
-          <span className="assistant-typing" aria-hidden="true"><i /><i /><i /></span>Đang chờ phản hồi…
+          <span className="assistant-typing" aria-hidden="true"><i /><i /><i /></span>
+          Đang chờ phản hồi…
         </div>
       </>}
-      {history.error && !historyAccessLost && !accessError && <ErrorBox error="Không thể tải danh sách hội thoại." retry={history.reload} />}
-      {(accessError || detailError) && <ErrorBox
+      {history.error && <ErrorBox error="Không thể tải danh sách hội thoại." retry={history.reload} />}
+      {(accessError || detail.error) && <ErrorBox
         error={accessError || "Không thể mở hội thoại. Quyền truy cập có thể đã thay đổi."} retry={reloadDetail} />}
       {error && <p className="assistant-error" role="alert">{error}</p>}
       {retry && !busy && <div className="assistant-actions">
@@ -415,6 +341,9 @@ function ConversationPanel({ projectId, guideProjectId, onClose }: { projectId?:
 function AssistantDialog({ id, capability, routeProjectId, onClose }: {
   id: string; capability: Capabilities; routeProjectId?: string; onClose: () => void;
 }) {
+  const admin = useAuth().user?.user_role_code === "ADMIN";
+  const [showGuide, setShowGuide] = useState(false);
+  const [question, ask] = useState("");
   const titleId = useId();
   const closeButton = useRef<HTMLButtonElement>(null);
   const [projectScope, setProjectScope] = useState(Boolean(routeProjectId));
@@ -429,13 +358,19 @@ function AssistantDialog({ id, capability, routeProjectId, onClose }: {
       <span className="assistant-brand"><AudioLines size={23} /></span>
       <div>
         <h2 id={titleId}>Trợ lý Thanh Âm</h2>
-        <span className="assistant-free">Trợ lý miễn phí</span>
         <p className="assistant-status" data-ready={capability.model_ready === true}>{status}</p>
       </div>
       <button ref={closeButton} type="button" className="assistant-control assistant-close"
         aria-label="Đóng trợ lý" title="Đóng trợ lý" onClick={onClose}><X size={21} /></button>
     </div>
-    <section className="assistant-panel">
+    <div className="assistant-modes" role="group" aria-label="Chế độ trợ lý">
+      <button type="button" aria-pressed={!showGuide} onClick={() => setShowGuide(false)}>Trò chuyện</button>
+      <button type="button" aria-pressed={showGuide} onClick={() => setShowGuide(true)}>Hướng dẫn</button>
+    </div>
+    {showGuide && <section className="assistant-panel">
+      <GuideChat question={question} ask={ask} admin={admin} onClose={onClose} />
+    </section>}
+    <section className="assistant-panel" hidden={showGuide}>
       {routeProjectId && <div className="assistant-scope">
         <label>
           <FolderOpen size={16} aria-hidden="true" />
@@ -447,9 +382,11 @@ function AssistantDialog({ id, capability, routeProjectId, onClose }: {
         </label>
       </div>}
       {capability.model_ready !== true && <div className="assistant-card assistant-unavailable">
-        <p>Bạn vẫn có thể dùng hướng dẫn từng bước bên dưới khi mô hình chưa sẵn sàng.</p>
+        <p>Bạn vẫn có thể mở các trang của Thanh Âm.</p>
+        <div className="assistant-actions"><Link onClick={onClose} to="/projects">Mở dự án</Link><Link onClick={onClose} to="/payments">Gói nạp</Link></div>
       </div>}
-      <ConversationPanel key={projectId ?? "support"} projectId={projectId} guideProjectId={routeProjectId} onClose={onClose} />
+      <ConversationPanel key={projectId ?? "support"} projectId={projectId} onClose={onClose}
+        admin={admin} openGuide={text => { ask(text); setShowGuide(true); }} />
     </section>
   </dialog>;
 }

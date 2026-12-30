@@ -20,17 +20,24 @@ it.each([true, false])("loads meeting metadata and respects edit permission (edi
   const router = createMemoryRouter([{ path: "*", element: <MinutesEditor project={{ project_id: "p1", can_edit: canEdit } as Project} seek={() => {}} reportDirty={() => {}} /> }]);
   await act(async () => root.render(<RouterProvider router={router} />));
   const controls = [...host.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("fieldset input, fieldset textarea, fieldset select")];
-  expect(controls.map(control => control.value)).toEqual(expect.arrayContaining(["09:30", "Lan\nMinh", "Cần xác nhận ngân sách", "Kiểm tra"]));
-  expect([...host.querySelectorAll("label")].find(label => label.textContent?.trim().startsWith("Trạng thái"))?.querySelector("select")?.value).toBe("");
+  expect(controls.map(control => control.value)).toEqual(expect.arrayContaining(["09:30", "Cần xác nhận ngân sách", "Kiểm tra"]));
+  expect([...host.querySelectorAll(".participant-email-tags li span")].map(tag => tag.textContent)).toEqual(["Lan", "Minh"]);
+  expect(host.querySelector<HTMLSelectElement>("fieldset select:not([aria-label])")?.value).toBe("");
   expect(host.querySelector<HTMLFieldSetElement>("fieldset")?.disabled).toBe(!canEdit);
 });
 
 it("saves edited meeting metadata and keeps new action status unknown", async () => {
   const value = { minutes_id: "m1", project_id: "p1", meeting_title: "Họp tuần", meeting_date: null,
-    summary_text: "Tiến độ", version_no: 1, llm_model_name: "", topics: [], decisions: [], action_items: [], created_at: "2026-11-20" };
+    summary_text: null, version_no: 1, llm_model_name: "",
+    topics: [{ topic_title: "Tiến độ", topic_summary: null }], decisions: [], action_items: [], created_at: "2026-11-20" };
   let saved: Record<string, unknown> | undefined;
+  const fetchDownload = vi.fn(() => new Response("Word"));
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
-    if (init.method === "PATCH") { saved = JSON.parse(String(init.body)); return Response.json({ ...value, ...saved }); }
+    if (init.method === "PATCH") {
+      saved = JSON.parse(String(init.body));
+      return Response.json({ ...value, ...saved, minutes_id: "m2", version_no: 2 });
+    }
+    if (url.endsWith("/download")) return fetchDownload();
     return url.includes("/latest") ? Response.json(value) : Response.json({ items: [], total: 0 });
   });
   const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
@@ -47,13 +54,35 @@ it("saves edited meeting metadata and keeps new action status unknown", async ()
     });
   };
   await edit("Giờ họp", "14:15");
-  await edit("Thành phần tham gia", " Lan \n\n Minh ");
+  const participant = host.querySelector<HTMLInputElement>("#participant-entry")!;
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(participant, "Lan; Minh; MEMBER@example.com");
+    participant.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(() => participant.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  expect(host.querySelector('[aria-label="Bỏ thẻ member@example.com"]')).toBeTruthy();
   await edit("Nội dung cần lưu ý", "Chưa thống nhất ngày bàn giao");
   await edit("Tên công việc", "Bản thử");
   await edit("Nội dung công việc", "Chuẩn bị bản thử");
+  const download = [...host.querySelectorAll("button")].find(button => button.textContent?.includes("Tải xuống Word"))!;
+  expect(download.disabled).toBe(true);
   await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-  expect(saved).toMatchObject({ meeting_time: "14:15", participants: ["Lan", "Minh"], notes_text: "Chưa thống nhất ngày bàn giao",
+  expect(saved).toMatchObject({ meeting_time: "14:15", participants: ["Lan", "Minh", "member@example.com"], notes_text: "Chưa thống nhất ngày bàn giao",
+    summary_text: "", topics: [{ topic_title: "Tiến độ", topic_summary: "" }],
     action_items: [{ item_title: "Bản thử", item_description: "Chuẩn bị bản thử", assignee_name: "", due_date: null, action_item_status_code: null }] });
+  expect(download.disabled).toBe(false);
+  const fetch = globalThis.fetch;
+  const requests = vi.fn(fetch);
+  vi.stubGlobal("fetch", requests);
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  try {
+    await act(async () => download.click());
+    expect(requests).toHaveBeenCalledWith("/api/minutes/m2/download", expect.anything());
+    expect(fetchDownload).toHaveBeenCalledOnce();
+    expect(click.mock.instances[0]).toHaveProperty("download", "bien-ban-v2.docx");
+  } finally {
+    click.mockRestore();
+  }
 });
 
 it.each([false, true])("opens the requested minutes version and rejects a foreign source (foreign: %s)", async foreign => {
@@ -113,8 +142,7 @@ it("prevents switching minutes versions until a pending save finishes", async ()
   const open = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Mở")!;
   expect(open.disabled).toBe(true);
   await act(async () => finish(Response.json({ ...value, meeting_title: "Edited" })));
-  const reopened = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Mở")!;
-  expect(reopened.disabled).toBe(false);
+  expect(open.disabled).toBe(false);
 });
 
 it("labels unbound minutes and never seeks their unknown source",async()=>{
@@ -129,4 +157,31 @@ it("labels unbound minutes and never seeks their unknown source",async()=>{
  await act(()=>[...host.querySelectorAll("button")].find(b=>b.textContent?.trim()==="M\u1edf")!.click());
  expect(host.textContent).toContain("Old decision");expect(host.textContent).toContain("Ngu\u1ed3n ch\u01b0a x\u00e1c \u0111\u1ecbnh");
  expect(host.querySelector(".timestamp")).toBeNull();expect(seek).not.toHaveBeenCalled();
+});
+
+it("previews, applies, merges and splits topics without saving the original", async () => {
+  const value = { minutes_id: "m1", project_id: "p1", meeting_title: "Họp", summary_text: "Tóm tắt",
+    version_no: 1, llm_model_name: "", topics: [{ topic_title: "Cũ", topic_summary: "Cũ" }], decisions: [], action_items: [] };
+  const topics = [{ topic_title: "Chi phí", topic_summary: "Chi phí tăng." },
+    { topic_title: "Kế hoạch", topic_summary: "Rà soát lại." }];
+  const fetch = vi.fn(async (url: string) => url.includes("/latest") ? Response.json(value)
+    : url.endsWith("/topics/preview") ? Response.json({ topics, used_ai: false }) : Response.json({ items: [], total: 0 }));
+  vi.stubGlobal("fetch", fetch);
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  const router = createMemoryRouter([{ path: "*", element: <MinutesEditor project={{ project_id: "p1", can_edit: true } as Project} seek={() => {}} reportDirty={() => {}} /> }]);
+  await act(async () => root.render(<RouterProvider router={router} />));
+  const click = async (name: string) => act(async () => [...host.querySelectorAll("button")].find(b => b.textContent?.trim() === name)!.click());
+  await click("Tạo lại chủ đề");
+  expect(host.querySelectorAll(".topic-card")).toHaveLength(2);
+  await click("Giữ bản hiện tại");
+  expect(host.querySelector(".topic-card")?.textContent).toContain("Cũ");
+  await click("Tạo lại chủ đề");
+  await click("Áp dụng chủ đề");
+  await click("Gộp với mục sau");
+  expect(host.querySelector<HTMLTextAreaElement>(".topic-card textarea")?.value).toBe("Chi phí tăng.\nRà soát lại.");
+  await click("Tách sau ý đầu");
+  expect(host.querySelectorAll(".topic-card")).toHaveLength(2);
+  expect(fetch.mock.calls.some(([url]) => url.endsWith("/minutes/m1"))).toBe(false);
 });

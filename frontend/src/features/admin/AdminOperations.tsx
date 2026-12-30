@@ -17,9 +17,9 @@ function useConsoleList<T, Data extends List<T> = List<T>>(path: string) {
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1;
   const query = new URLSearchParams(params); query.set("page", String(page)); query.set("page_size", "20");
   const resource = useFilterList<Data>(path + "?" + query, path === "/admin/audit"
-    ? [["occurred_at", "Ngày hoạt động", "date"]]
-    : path === "/admin/uploads" ? [["full_name", "Người tải"], ["expected_size_bytes", "Dung lượng (MiB)", 1048576], ["created_at", "Ngày tạo", "date"]]
-    : [["project_title", "Dự án"], ["created_at", "Ngày tạo", "date"]], () => update("page", "1"));
+    ? [["occurred_at","Ngày hoạt động","date"]]
+    : path === "/admin/uploads" ? [["full_name","Người tải"],["expected_size_bytes","Dung lượng (MiB)",1048576],["created_at","Ngày tạo","date"]]
+    : [["project_title","Dự án"],["created_at","Ngày tạo","date"]], () => update("page", "1"));
   const update = (key: string, value: string) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value); else next.delete(key);
@@ -55,7 +55,7 @@ export function AdminJobs() {
 }
 function JobDetails({ job, onClose, refresh }: { job: AdminJob; onClose: () => void; refresh: () => void }) {
   const detail = useResource<Job>("/jobs/" + job.job_id);
-  const logs = useFilterList<List<{ job_event_id: number; event_type: string; event_payload: unknown; occurred_at: string }>>(`/jobs/${job.job_id}/logs`, [["event_type", "Loại sự kiện"], ["occurred_at", "Ngày ghi nhận", "date"]]);
+  const logs = useFilterList<List<{ job_event_id: number; event_type: string; event_payload: unknown; occurred_at: string }>>(`/jobs/${job.job_id}/logs`, [["event_type","Loại sự kiện"],["occurred_at","Ngày ghi nhận","date"]]);
   const download = useAction();
   const changed = () => { detail.reload(); logs.reload(); refresh(); };
   return <Modal title="Chi tiết tác vụ" onClose={onClose}><p><strong>{job.project_title}</strong></p><small className="console-id">{job.job_id}</small>
@@ -68,7 +68,7 @@ function JobDetails({ job, onClose, refresh }: { job: AdminJob; onClose: () => v
       )}>{download.busy ? "Đang tải…" : "Tải nhật ký"}</button>
     </div></div>
     {logs.filters}
-    {logs.error ? <ErrorBox error={logs.error} retry={logs.reload} /> : !logs.data ? <Loading /> : logs.data.items.length ? <ol className="console-job-logs">{logs.data.items.map(log => <li key={log.job_event_id}><strong>{log.event_type}</strong><small>{date(log.occurred_at)}</small><pre>{JSON.stringify(log.event_payload, null, 2)}</pre></li>)}</ol> : <Empty title="Chưa có sự kiện" />}
+      {logs.error ? <ErrorBox error={logs.error} retry={logs.reload} /> : !logs.data ? <Loading /> : logs.data.items.length ? <ol className="console-job-logs">{logs.data.items.map(log => <li key={log.job_event_id}><strong>{log.event_type}</strong><small>{date(log.occurred_at)}</small><pre>{JSON.stringify(log.event_payload, null, 2)}</pre></li>)}</ol> : <Empty title="Chưa có sự kiện" />}
   </Modal>;
 }
 interface UploadRecord { upload_id: string; project_id: string; project_title: string; full_name: string; file_name: string; upload_status_code: string; expected_size_bytes: number; uploaded_size_bytes: number; created_at: string; expires_at: string }

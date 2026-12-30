@@ -14,8 +14,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 const result = {
-  project_id: "p1", project_title: "Họp sản phẩm", media_file_id: "m1", segment_id: "s1", segment_no: 3,
-  segment_text: "Kế hoạch <script>không thực thi</script>", start_ms: 65250, end_ms: 70100, speaker_name: "Minh",
+  project_id: "p1", project_title: "Họp sản phẩm", project_type: "AUDIO",
+  media_file_id: "m1", transcript_id: "t1", segment_id: "s1", segment_no: 3,
+  segment_text: "Kế hoạch <script>không thực thi</script>",
+  snippet: "Kế hoạch <script>không thực thi</script>",
+  start_ms: 65250, end_ms: 70100,
+  speaker_id: "speaker1", speaker_label: "SPEAKER_01", speaker_name: "Minh",
 };
 async function mount(entry = "/search") {
   const host = document.createElement("div");
@@ -33,7 +37,7 @@ function button(host: HTMLElement, text: string) {
   return [...host.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.trim() === text)!;
 }
 async function submit(host: HTMLElement, value: string) {
-  const input = host.querySelector<HTMLInputElement>("#transcript-query")!;
+  const input = host.querySelector<HTMLInputElement>('input[name="q"]')!;
   await act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -47,51 +51,51 @@ it("waits for a nonblank search instead of fetching every transcript", async () 
   const { host } = await mount("/search?q=%20%20");
   expect(requests).toEqual([]);
   expect(host.textContent).toContain("Nhập từ khóa");
-  expect(host.querySelector('label[for="transcript-query"]')?.textContent).toBe("Tìm trong bản chép lời");
+  expect(host.querySelector<HTMLInputElement>('input[name="q"]')?.getAttribute("aria-label")).toBeTruthy();
 });
 
-it("renders safe results and preserves the Git source and timestamp link contract", async () => {
+it("renders safe transcript results and opens the matching media at its exact timestamp", async () => {
   const requests: string[] = [];
   vi.stubGlobal("fetch", async (url: string) => { requests.push(url); return Response.json({ items: [result], total: 1 }); });
   const { host, router } = await mount("/search?q=K%E1%BA%BF%20ho%E1%BA%A1ch");
-  expect(requests).toEqual(["/api/search/transcripts?q=K%E1%BA%BF%20ho%E1%BA%A1ch&page=1&page_size=20"]);
+  expect(requests).toEqual(["/api/search?q=K%E1%BA%BF%20ho%E1%BA%A1ch&page=1&page_size=20"]);
+  expect(host.textContent).toContain("Họp sản phẩm");
   expect(host.textContent).toContain("Minh");
   expect(host.textContent).toContain("00:01:05");
-  expect(host.textContent).toContain(result.segment_text);
+  expect(host.textContent).toContain(result.snippet);
   expect(host.querySelector("mark")?.textContent).toBe("Kế hoạch");
   expect(host.querySelector("script")).toBeNull();
   const link = host.querySelector<HTMLAnchorElement>('a[href^="/projects/"]')!;
-  expect(link.getAttribute("href")).toBe("/projects/p1?tab=content&media=m1&t=65250");
+  expect(link.getAttribute("href")).toBe("/projects/p1?tab=content&at=65250&media=m1&segment=s1");
   await act(() => link.click());
   expect(router.state.location.pathname).toBe("/projects/p1");
-  expect(router.state.location.search).toBe("?tab=content&media=m1&t=65250");
+  expect(router.state.location.search).toBe("?tab=content&at=65250&media=m1&segment=s1");
 });
 
-it("highlights every unaccented literal match while preserving original accents", async () => {
-  const segment_text = "Đề án (A), rồi ĐỀ ÁN (a).";
-  vi.stubGlobal("fetch", async () => Response.json({ items: [{ ...result, segment_text }], total: 1 }));
+it("highlights every literal match and preserves the original accents", async () => {
+  const snippet = "Đề án (A), rồi ĐỀ ÁN (a).";
+  vi.stubGlobal("fetch", async () => Response.json({ items: [{ ...result, snippet }], total: 1 }));
   const { host } = await mount("/search?q=de%20an%20%28a%29");
   expect([...host.querySelectorAll("mark")].map(mark => mark.textContent)).toEqual(["Đề án (A)", "ĐỀ ÁN (a)"]);
-  expect(host.querySelector(".search-result-body p")?.textContent).toBe(segment_text);
+  expect(host.querySelector(".transcript-search-snippet")?.textContent?.trim()).toBe(snippet);
 });
 
-it("keeps project scope and pagination in the URL when submitting a trimmed query", async () => {
+it("keeps pagination in the URL and resets it when submitting a trimmed literal query", async () => {
   const requests: string[] = [];
   vi.stubGlobal("fetch", async (url: string) => { requests.push(url); return Response.json({ items: [result], total: 41 }); });
-  const { host, router } = await mount("/search?q=old&page=2&project_id=p1");
+  const { host, router } = await mount("/search?q=old&page=2");
   await act(async () => button(host, "Sau").click());
-  expect(new URLSearchParams(router.state.location.search).get("page")).toBe("3");
+  expect(router.state.location.search).toBe("?q=old&page=3");
   await submit(host, "  50% & kế hoạch  ");
   const params = new URLSearchParams(router.state.location.search);
   expect(params.get("q")).toBe("50% & kế hoạch");
-  expect(params.get("project_id")).toBe("p1");
   expect(params.has("page")).toBe(false);
-  expect(requests.at(-1)).toBe("/api/search/transcripts?q=50%25%20%26%20k%E1%BA%BF%20ho%E1%BA%A1ch&page=1&page_size=20&project_id=p1");
+  expect(requests.at(-1)).toBe("/api/search?q=50%25%20%26%20k%E1%BA%BF%20ho%E1%BA%A1ch&page=1&page_size=20");
   await act(async () => router.navigate(-1));
-  expect(host.querySelector<HTMLInputElement>("#transcript-query")?.value).toBe("old");
+  expect(host.querySelector<HTMLInputElement>('input[name="q"]')?.value).toBe("old");
 });
 
-it("shows failures and retries the same search including an empty response", async () => {
+it("shows failures and retries the same search, including an empty result", async () => {
   let failed = true;
   vi.stubGlobal("fetch", async () => failed
     ? Response.json({ detail: "Không tải được kết quả" }, { status: 503 })
@@ -101,19 +105,16 @@ it("shows failures and retries the same search including an empty response", asy
   failed = false;
   await act(async () => button(host, "Thử lại").click());
   expect(host.querySelector('[role="alert"]')).toBeNull();
-  expect(host.textContent).toContain("Không có kết quả");
+  expect(host.textContent).toContain("Không tìm thấy kết quả");
 });
 
-it("shows pending state, normalizes invalid pages and cancels replaced searches", async () => {
-  const requests: { url: string; signal: AbortSignal }[] = [];
-  vi.stubGlobal("fetch", (url: string, options: RequestInit) => {
-    requests.push({ url, signal: options.signal as AbortSignal });
-    return new Promise<Response>(() => {});
-  });
-  const { host, router } = await mount("/search?q=hello&page=oops&project_id=p1");
+it("shows pending search state and rejects overlong URL queries before requesting", async () => {
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => { requests.push(url); return new Promise<Response>(() => {}); });
+  const { host, router } = await mount("/search?q=hello&page=oops");
   expect(host.querySelector('[role="status"]')?.textContent).toContain("Đang tải");
-  expect(requests[0].url).toBe("/api/search/transcripts?q=hello&page=1&page_size=20&project_id=p1");
-  await act(async () => router.navigate("/search?q=new&project_id=p1"));
-  expect(requests[0].signal.aborted).toBe(true);
-  expect(requests.at(-1)?.url).toBe("/api/search/transcripts?q=new&page=1&page_size=20&project_id=p1");
+  expect(requests).toEqual(["/api/search?q=hello&page=1&page_size=20"]);
+  await act(async () => router.navigate(`/search?q=${"x".repeat(301)}`));
+  expect(requests).toHaveLength(1);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("300");
 });

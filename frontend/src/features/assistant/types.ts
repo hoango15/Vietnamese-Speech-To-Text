@@ -69,8 +69,3 @@ export type Card =
       assumption?: string; can_pay: boolean; checked_at: string }
   | { kind: "navigation"; page: "projects" | "payments" | "project"; project_id?: string | null; tab?: string | null; label: string }
   | { kind: "action"; action: Action };
-
-export interface Guides {
-  chat_free: boolean;
-  items: { source_id: string; title: string; steps: string[]; page: "projects" | "project" | "payments"; tab?: string }[];
-}

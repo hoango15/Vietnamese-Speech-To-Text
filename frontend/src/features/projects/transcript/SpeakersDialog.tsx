@@ -6,7 +6,6 @@ import type { List, Project, Speaker } from "../../../shared/types";
 import { ErrorBox, Loading, Modal } from "../../../shared/ui/components";
 import { useAction } from "../../../shared/hooks/useAction";
 import { useResource } from "../../../shared/hooks/useResource";
-
 import { VoiceProfilesPanel } from "./VoiceProfilesPanel";
 
 export function SpeakersDialog({
@@ -22,7 +21,7 @@ export function SpeakersDialog({
   onChange: (speakers: Speaker[]) => void;
   onReassign: (source: string, target: string | null) => void;
 }) {
-  const view = useFilters([["display_name speaker_label", "Tên hoặc nhãn người nói"]]);
+  const view = useFilters([["display_name speaker_label","Tên hoặc nhãn người nói"]]);
   const resource = useResource<List<Speaker>>(
       `/projects/${project.project_id}/speakers${mediaId ? "?media_file_id=" + encodeURIComponent(mediaId) : ""}`,
     ),
@@ -202,7 +201,7 @@ export function SpeakersDialog({
           </div>
         </form>
       )}
-      <VoiceProfilesPanel key={project.project_id} project={project} mediaId={mediaId} />
+      <VoiceProfilesPanel project={project} mediaId={mediaId} />
     </Modal>
   );
 }

@@ -1,9 +1,10 @@
 import { createRoot } from "react-dom/client";
 import "./shared/styles.css";
+import App from "./app/App";
 import "./shared/responsive.css";
 import "./shared/dark-theme.css";
 import "./shared/ui/season-system.css";
-import App from "./app/App";
+
 window.addEventListener("vite:preloadError", event => {
   // Retry once per build; a broken deployment must not cause a reload loop.
   const key = "thanh-am:preload-reload";

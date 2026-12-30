@@ -1,6 +1,7 @@
 import { useFilterList } from "../../shared/ui/ListFilters";
 import { useRef, useState, type FormEvent } from "react";
 import { api } from "../../shared/api/client";
+import { useResource } from "../../shared/hooks/useResource";
 import { useAction } from "../../shared/hooks/useAction";
 import { Empty, ErrorBox, Loading, PageTitle, Pagination, Status } from "../../shared/ui/components";
 import { PaginatedSelect } from "../../shared/ui/PaginatedSelect";
@@ -33,8 +34,8 @@ export function AdminResources() {
   const isCompany = walletType === "BUSINESS";
   const recipientId = isCompany ? ownerId : userId;
   const retry = useRef<{ payload: string; id: string } | undefined>(undefined);
-  const packages = useFilterList<{ items: ManagedPackage[] }>("/payments/admin/packages", [["name code", "Tên hoặc mã gói"], ["enabled", "Hiển thị", { true: "Đang bật", false: "Đã tắt" }], ["amount_vnd", "Giá (₫)", 1]]);
-  const history = useFilterList<List<CreditEntry>>(`/payments/admin/credit-history?page=${page}&q=${encodeURIComponent(q)}`, [["reason package_code", "Lý do hoặc mã gói"], ["amount_vnd", "Số tiền (₫)", 1], ["created_at", "Ngày tạo", "date"]], () => setPage(1));
+  const packages = useFilterList<{ items: ManagedPackage[] }>("/payments/admin/packages", [["name code","Tên hoặc mã gói"],["enabled","Hiển thị",{true:"Đang bật",false:"Đã tắt"}],["amount_vnd","Giá (₫)",1]]);
+  const history = useFilterList<List<CreditEntry>>(`/payments/admin/credit-history?page=${page}&q=${encodeURIComponent(q)}`, [["reason package_code","Lý do hoặc mã gói"],["amount_vnd","Số tiền (₫)",1],["created_at","Ngày tạo","date"]], () => setPage(1));
   const save = useAction(), credit = useAction();
   const points = draft.amount_vnd * (draft.audience === "PERSONAL" ? 4 : 10);
   function savePackage(event: FormEvent) {

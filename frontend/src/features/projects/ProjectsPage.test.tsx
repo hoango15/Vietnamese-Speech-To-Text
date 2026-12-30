@@ -129,6 +129,27 @@ it("transfers a trashed project to the current admin before restoring it, then r
   ]);
   expect(host.textContent).toContain("Thùng rác trống");
 });
+it("requires confirmation before permanently deleting a project and reloads the trash", async () => {
+  const confirmDelete = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const deletions: string[] = [];
+  vi.stubGlobal("confirm", confirmDelete);
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (options.method === "DELETE") {
+      deletions.push(url);
+      return Response.json({ ok: true });
+    }
+    const items = url.includes("deleted=true") && !deletions.length ? [project] : [];
+    return Response.json({ items, total: items.length });
+  });
+  const host = await mount();
+  const remove = button(host, "Xóa vĩnh viễn")!;
+  await act(() => remove.click());
+  expect(deletions).toEqual([]);
+  await act(() => remove.click());
+  expect(deletions).toEqual(["/api/projects/trash-project/trash"]);
+  expect(host.textContent).toContain("Thùng rác trống");
+});
+
 it("keeps the project unchanged when admin declines recovery confirmation", async () => {
   const mutations: string[] = [];
   vi.stubGlobal("confirm", () => false);

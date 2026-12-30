@@ -138,3 +138,71 @@ it("labels an export with unknown source instead of opening an unrelated editor"
   expect(host.querySelector("dialog a")).toBeNull();
   expect(host.querySelector("tbody a")).toBeNull();
 });
+
+it("deletes a manageable source only after confirmation and reloads the list", async () => {
+  const source = { ...file, id: "m1", file_name: "ghi-am.wav", kind: "ORIGINAL_AUDIO",
+    download_url: "/api/media/m1/download", delete_url: "/api/media/m1" };
+  let deleted = false;
+  const fetch = vi.fn(async (url: string, options?: RequestInit) => {
+    if (options?.method === "DELETE") {
+      expect(url).toBe("/api/media/m1");
+      deleted = true;
+      return Response.json({ ok: true });
+    }
+    return Response.json({ items: deleted ? [file] : [source, file], total: deleted ? 1 : 2 });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  vi.stubGlobal("confirm", confirm);
+  const { host } = await mount();
+  expect(host.querySelector('[aria-label="Xóa phu-de.srt"]')).toBeNull();
+  const deleteButton = host.querySelector<HTMLButtonElement>('[aria-label="Xóa ghi-am.wav"]')!;
+  await act(async () => deleteButton.click());
+  expect(deleted).toBe(false);
+  await act(async () => deleteButton.click());
+  expect(deleted).toBe(true);
+  expect(host.textContent).not.toContain("ghi-am.wav");
+  expect(host.textContent).toContain("phu-de.srt");
+});
+
+it("restores a trashed export without offering preview or download", async () => {
+  let restored = false;
+  vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
+    if (options?.method === "POST") {
+      expect(url).toBe("/api/files/trash/exports/e1/restore");
+      restored = true;
+      return Response.json({ ok: true });
+    }
+    const items = url.includes("trash=true") && !restored ? [{ ...file, id: "e1", trashed_at: file.created_at }] : [];
+    return Response.json({ items, total: items.length });
+  });
+  const { host } = await mount();
+  await act(async () => host.querySelector<HTMLButtonElement>(".heading-actions button")!.click());
+  expect(host.querySelector('[aria-label="Xem phu-de.srt"]')).toBeNull();
+  expect(host.querySelector('[aria-label="Tải phu-de.srt"]')).toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Khôi phục phu-de.srt"]')!.click());
+  expect(restored).toBe(true);
+  expect(host.textContent).toContain("Thùng rác đang trống");
+});
+
+it("requires confirmation before permanently removing a source", async () => {
+  const removed: string[] = [];
+  vi.stubGlobal("confirm", vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true));
+  vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
+    if (options?.method === "DELETE") {
+      removed.push(url);
+      return Response.json({ ok: true });
+    }
+    const items = removed.length ? [] : [{ ...file, id: "m2", file_name: "demo.wav",
+      download_url: "/api/media/m2/download", kind: "ORIGINAL_AUDIO", trashed_at: file.created_at }];
+    return Response.json({ items, total: items.length });
+  });
+  const { host } = await mount();
+  await act(async () => host.querySelector<HTMLButtonElement>(".heading-actions button")!.click());
+  const button = host.querySelector<HTMLButtonElement>('[aria-label="Xóa vĩnh viễn demo.wav"]')!;
+  await act(async () => button.click());
+  expect(removed).toEqual([]);
+  await act(async () => button.click());
+  expect(removed).toEqual(["/api/files/trash/media/m2"]);
+  expect(host.textContent).toContain("Thùng rác đang trống");
+});

@@ -6,9 +6,9 @@ export function SourceLink({
   seek,
 }: {
   ms?: number | null;
-  seek?: (ms: number) => void;
+  seek: (ms: number) => void;
 }) {
-  return ms == null || !Number.isFinite(ms) || ms < 0 || !seek ? null : (
+  return ms == null ? null : (
     <a
       className="timestamp"
       href="#source-player"

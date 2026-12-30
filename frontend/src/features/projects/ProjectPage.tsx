@@ -1,144 +1,271 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Clock3, Settings2, Users } from "lucide-react";
-import type { Job, List, Media, Project } from "../../shared/types";
-import { date } from "../../shared/lib/format";
-import { Empty, ErrorBox, Loading, PageTitle, Status } from "../../shared/ui/components";
-import { useResource } from "../../shared/hooks/useResource";
-import { useUnsavedChanges } from "../../shared/hooks/useUnsavedChanges";
-import { MediaPanel } from "./media/MediaPanel";
-import { UploadPanel } from "./media/UploadPanel";
-import { JobsPanel } from "./jobs/JobsPanel";
-import { MembersPanel } from "./members/MembersPanel";
 import { ProjectForm } from "./components/ProjectForm";
-import { ProjectOverviewPanel } from "./overview/ProjectOverviewPanel";
-import { TranscriptEditor } from "./transcript/TranscriptEditor";
+import type { List, Media, Project } from "../../shared/types";
+import { date } from "../../shared/lib/format";
+import { Empty, ErrorBox, Loading, PageTitle, Status, TabList } from "../../shared/ui/components";
+import { useResource } from "../../shared/hooks/useResource";
+import { MediaPanel } from "./media/MediaPanel";
 import { OCREditor } from "./ocr/OCREditor";
+import { TranscriptEditor } from "./transcript/TranscriptEditor";
 import { MinutesEditor } from "./minutes/MinutesEditor";
 import { ExportsPanel } from "./exports/ExportsPanel";
-import "./media/media.css";
+import { MembersPanel } from "./members/MembersPanel";
+import { JobsPanel } from "./jobs/JobsPanel";
+import { ProjectOverviewPanel } from "./overview/ProjectOverviewPanel";
 
 export default function ProjectPage() {
-  const { id } = useParams();
-  const [params, setParams] = useSearchParams();
-  const history = params.get("tab") === "jobs";
-  const membersTab = params.get("tab") === "members";
-  const overview = params.get("tab") === "overview";
-  const ocrTab = params.get("tab") === "ocr";
-  const minutesTab = params.get("tab") === "minutes";
-  const exportsTab = params.get("tab") === "exports";
-  const [pendingUploadJob, setPendingUploadJob] = useState<Job | null>(null);
-  const uploadStarted = useCallback((job: Job) => setPendingUploadJob(job), []);
-  const [pendingMinutes, setPendingMinutes] = useState<string | null>(null);
-  const selectMinutes = useCallback((id: string) => setPendingMinutes(id), []);
-  const [edit, setEdit] = useState(false);
-  const changeTab = (tab: string) => setParams(current => {
-    const next = new URLSearchParams(current);
-    next.set("tab", tab);
-    next.delete("t");
-    return next;
-  });
-  const [sourceBusy, setSourceBusy] = useState(false);
-  const [recordingDirty, setRecordingDirty] = useState(false);
-  const [editorDirty, setEditorDirty] = useState(false);
-  const [editorBusy, setEditorBusy] = useState(false);
-  const [resultVersion, setResultVersion] = useState(0);
-  const reportDirty = useCallback((dirty: boolean) => setEditorDirty(dirty), []);
-  const mediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
-  useUnsavedChanges(editorDirty, undefined, recordingDirty, sourceBusy || editorBusy);
-  useEffect(() => {
-    if (!pendingMinutes || editorBusy || editorDirty || sourceBusy) return;
-    setParams(previous => {
-      const next = new URLSearchParams(previous);
-      next.set("minutes", pendingMinutes);
-      return next;
-    });
-    setPendingMinutes(null);
-  }, [pendingMinutes, editorBusy, editorDirty, sourceBusy, setParams]);
-  useEffect(() => {
-    if (!pendingUploadJob) return;
-    if (pendingUploadJob.project_id !== id) { setPendingUploadJob(null); return; }
-    if (sourceBusy || recordingDirty || editorDirty || editorBusy) return;
-    setParams(previous => {
-      const next = new URLSearchParams(previous);
-      next.set("tab", "jobs"); next.set("media", pendingUploadJob.media_file_id);
-      for (const key of ["t", "jobs_q", "jobs_status", "jobs_page"]) next.delete(key);
-      return next;
-    });
-    setPendingUploadJob(null);
-  }, [pendingUploadJob, id, sourceBusy, recordingDirty, editorDirty, editorBusy, setParams]);
-  const project = useResource<Project>("/projects/" + id);
-  const media = useResource<List<Media>>(project.data && !project.data.deleted_at ? `/projects/${id}/media` : null);
+  const refreshNotifications = useOutletContext<(() => void) | undefined>();
+  const { id } = useParams(),
+    [params, setParams] = useSearchParams(),
+    tab = ["overview", "content", "minutes", "exports", "members", "jobs"].includes(params.get("tab") ?? "")
+      ? params.get("tab")! : "content",
+    [edit, setEdit] = useState(false),
+    project = useResource<Project>("/projects/" + id),
+    media = useResource<List<Media>>(`/projects/${id}/media`),
+    mediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null),
+    dirtyRef = useRef(false),
+    [editorDirty, setEditorDirty] = useState(false),
+    [sourceBusy, setSourceBusy] = useState(false),
+    [recordingDirty, setRecordingDirty] = useState(false),
+    [resultVersion, setResultVersion] = useState(0);
+  const [defaultSource, setDefaultSource] = useState<{ projectId: string | undefined; media: Media | undefined } | null>(null);
+  const reportDirty = useCallback((dirty: boolean) => {
+    dirtyRef.current = dirty;
+    setEditorDirty(dirty);
+  }, []);
+  const canChangeSource = useCallback(() => !dirtyRef.current, []);
   const processingComplete = useCallback(() => {
-    project.reload(); media.reload();
-    if (!editorDirty && !editorBusy) setResultVersion(version => version + 1);
-  }, [project.reload, media.reload, editorDirty, editorBusy]);
+    project.reload();
+    media.reload();
+    refreshNotifications?.();
+    if (!dirtyRef.current) setResultVersion((version) => version + 1);
+  }, [project.reload, media.reload, refreshNotifications]);
+  const seek = (ms: number) => {
+    if (tab !== "content") {
+      setParams({ tab: "content", at: String(ms), ...(current ? {media: current.media_file_id} : {}) });
+      return;
+    }
+    if (mediaRef.current) {
+      mediaRef.current.currentTime = ms / 1000;
+      mediaRef.current.focus();
+    }
+  };
   const sources = media.data?.items.filter(item => item.media_kind_code.startsWith("ORIGINAL_")) ?? [];
   const requestedMedia = params.get("media");
   const current = requestedMedia ? sources.find(item => item.media_file_id === requestedMedia)
-    : sources.find(item => item.is_current) ?? sources[0];
-  const isImage = Boolean(current?.mime_type.startsWith("image/"));
-  const transcriptTab = params.get("tab") === "transcript" || (params.get("tab") === "content" && params.has("t") && !isImage);
-  const imageContent = !membersTab && !overview && !history && !transcriptTab && !ocrTab && !minutesTab && !exportsTab && isImage;
-  const showOCR = ocrTab || imageContent;
+    : defaultSource && defaultSource.projectId === id ? defaultSource.media : sources.find(item => item.is_current);
   useEffect(() => {
-    // Keep source-bound editors attached if processing changes the server's current file.
-    if ((showOCR || minutesTab) && current && !requestedMedia && !media.loading && !media.error) setParams(previous => {
-      const next = new URLSearchParams(previous);
-      next.set("media", current.media_file_id);
-      return next;
-    }, { replace: true });
-  }, [showOCR, minutesTab, current?.media_file_id, requestedMedia, media.loading, media.error, setParams]);
-  const seek = (ms: number) => {
-    if (mediaRef.current) { mediaRef.current.currentTime = ms / 1000; mediaRef.current.focus(); }
+    if (media.data && !dirtyRef.current) setDefaultSource({ projectId: id,
+      media: media.data.items.find(item => item.media_kind_code.startsWith("ORIGINAL_") && item.is_current) });
+  }, [id, media.data]);
+  const changeTab = (next: string) => {
+    if (sourceBusy) return;
+    setParams({tab: next, ...(params.get("media") ? {media: params.get("media")!} : {})});
   };
+  const changeSource = (mediaId: string) => {
+    if (sourceBusy || dirtyRef.current || recordingDirty) {
+      alert("H\u00e3y l\u01b0u ho\u1eb7c b\u1ecf b\u1ea3n nh\u00e1p tr\u01b0\u1edbc khi \u0111\u1ed5i t\u1ec7p.");
+      return;
+    }
+    setParams({tab, media: mediaId});
+  };
+  const requestedAt = params.get("at");
+  const atMs = requestedAt?.trim() ? Number(requestedAt) : NaN;
+  const seekTarget = Number.isFinite(atMs) ? {
+    mediaId: params.get("media") ?? current?.media_file_id ?? "",
+    atMs: Math.max(0, atMs),
+    key: params.toString(),
+  } : undefined;
   if (project.loading && !project.data) return <Loading />;
-  if (project.error && !project.data) return <ErrorBox error={project.error} retry={project.reload} />;
+  if (project.error && !project.data)
+    return <ErrorBox error={project.error} retry={project.reload} />;
   const p = project.data;
   if (!p) return null;
-  if (!p.deleted_at && !membersTab && !history && !overview && media.data && requestedMedia && !current) {
-    const fallback = new URLSearchParams(params);
-    fallback.delete("media");
-    return <div className="card panel stack">
-      <ErrorBox error="Tệp nguồn đã chọn không tồn tại hoặc không thuộc dự án. Hãy chọn lại tệp." />
-      <Link className="button secondary" to={`/projects/${p.project_id}?${fallback}`}>Mở nguồn mặc định</Link>
-    </div>;
-  }
-  const editorProject = sourceBusy || media.loading || media.error || project.error ? { ...p, can_edit: false } : p;
-  return <>
-    <Link className="back-link" to="/projects"><ArrowLeft size={16} />Tất cả dự án</Link>
-    {project.error && <ErrorBox error={project.error} retry={project.reload} />}
-    <PageTitle title={p.project_title} subtitle={p.deleted_at ? "Dự án đã nằm trong thùng rác." : p.project_description || "Quản lý tệp nguồn của dự án."}>
-      <Status code={p.project_status_code} />
-      {p.can_manage && !p.deleted_at && <button className="button secondary" disabled={sourceBusy || recordingDirty || editorDirty || editorBusy} onClick={() => setEdit(true)}><Settings2 size={17} />Cài đặt dự án</button>}
-    </PageTitle>
-    {p.deleted_at ? <div className="card"><Empty title="Dự án đã bị xóa" description="Khôi phục trong thùng rác để tiếp tục làm việc." /></div> : <>
+  if (p.deleted_at)
+    return (
+      <>
+        <Link className="back-link" to="/projects">
+          <ArrowLeft size={16} />
+          Dự án
+        </Link>
+        <PageTitle
+          title={p.project_title}
+          subtitle="Dự án đã nằm trong thùng rác."
+        />
+        <div className="card">
+          <Empty
+            title="Dự án đã bị xóa"
+            description="Khôi phục trong thùng rác để tiếp tục làm việc."
+          />
+        </div>
+      </>
+    );
+  if (media.loading && !media.data) return <Loading />;
+  if (media.error && (!media.data || requestedMedia)) return <ErrorBox error={media.error} retry={media.reload} />;
+  if (requestedMedia && !current) return <div className="card panel">
+    <ErrorBox error="Tệp nguồn đã chọn không tồn tại hoặc không thuộc dự án. Hãy chọn lại tệp." />
+    <Link className="button secondary" to={`/projects/${p.project_id}?tab=${tab}`}>Mở nguồn mặc định</Link>
+  </div>;
+  const isImage = current?.media_kind_code === "ORIGINAL_IMAGE";
+  const sourceKey = `${current?.media_file_id ?? params.get("media") ?? "no-source"}:${resultVersion}`;
+  const editorProject = sourceBusy ? { ...p, can_edit: false } : p;
+  return (
+    <>
+      <Link className="back-link" to="/projects">
+        <ArrowLeft size={16} />
+        Tất cả dự án
+      </Link>
+      <PageTitle
+        title={p.project_title}
+        subtitle={
+          p.project_description ||
+          "Không gian nội dung, kết quả và cộng tác của dự án."
+        }
+      >
+        <Status code={p.project_status_code} />
+        {p.can_manage && (
+          <button className="button secondary" disabled={sourceBusy || recordingDirty || editorDirty} onClick={() => setEdit(true)}>
+            <Settings2 size={17} />
+            Cài đặt dự án
+          </button>
+        )}
+      </PageTitle>
       <div className="project-meta">
-        <span><Users size={15} />{p.member_count} thành viên</span>
-        <span><Clock3 size={15} />Cập nhật {date(p.updated_at)}</span>
-        <span>Người quản lý: {p.owner_name}</span>
+        <span>
+          <Users size={15} />
+          {p.member_count} thành viên
+        </span>
+        <span>
+          <Clock3 size={15} />
+          Cập nhật {date(p.updated_at)}
+        </span>
+        <span>Chủ dự án: {p.owner_name}</span>
+        {p.is_project_manager && <span className="badge">Bạn quản lý dự án này</span>}
       </div>
-      <nav className="project-tabs" aria-label="Màn hình dự án">
-        <button className="button secondary" aria-pressed={overview} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("overview")}>Tổng quan dự án</button>
-        <button className="button secondary" aria-pressed={!membersTab && !history && !overview && !transcriptTab && !ocrTab && !minutesTab && !exportsTab} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("content")}>Tệp nguồn</button>
-        <button className="button secondary" aria-pressed={transcriptTab} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("transcript")}>Bản ghi</button>
-        <button className="button secondary" aria-pressed={ocrTab} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("ocr")}>OCR</button>
-        <button className="button secondary" aria-pressed={minutesTab} disabled={sourceBusy || recordingDirty || editorBusy || !current || isImage} onClick={() => changeTab("minutes")}>Biên bản</button>
-        <button className="button secondary" aria-pressed={exportsTab} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("exports")}>Phụ đề & xuất tệp</button>
-        <button className="button secondary" aria-pressed={membersTab} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("members")}>Thành viên</button>
-        <button className="button secondary" aria-pressed={history} disabled={sourceBusy || recordingDirty || editorBusy} onClick={() => changeTab("jobs")}>Lịch sử xử lý</button>
-      </nav>
-      {membersTab ? <MembersPanel key={p.project_id} project={project.error ? { ...p, can_manage: false, can_invite: false } : p} onChanged={project.reload} /> : overview ? <ProjectOverviewPanel key={p.project_id} project={p} media={media.data?.items ?? []} /> : history ? <JobsPanel key={p.project_id} project={p} /> : exportsTab ? <ExportsPanel key={`${p.project_id}:${current?.media_file_id ?? "no-source"}:${resultVersion}`} project={editorProject} media={current} /> : <div className="project-media-layout">
-        <MediaPanel key={p.project_id} project={p} media={media.data?.items ?? []} loading={media.loading} error={media.error} reload={media.reload} disabled={sourceBusy || recordingDirty || editorDirty || editorBusy} onProcessed={processingComplete} mediaRef={mediaRef} />
-        {transcriptTab ? current && !current.mime_type.startsWith("image/") ? <TranscriptEditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={p} mediaId={current.media_file_id} seek={seek} reportDirty={reportDirty} onCreateSubtitles={current.media_kind_code === "ORIGINAL_VIDEO" ? () => changeTab("exports") : undefined} /> : <div className="card"><Empty title="Chọn tệp âm thanh hoặc video để xem bản ghi" /></div>
-          : minutesTab ? current && !isImage ? <MinutesEditor key={`${p.project_id}:${current.media_file_id}:${params.get("minutes") ?? "latest"}:${resultVersion}`} project={editorProject} mediaId={current.media_file_id} minutesId={params.get("minutes") ?? undefined} onSelect={selectMinutes} seek={seek} reportDirty={reportDirty} reportBusy={setEditorBusy} /> : <div className="card"><Empty title="Chọn tệp âm thanh hoặc video để xem biên bản" /></div>
-          : ocrTab ? current && isImage ? <OCREditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={editorProject} mediaId={current.media_file_id} reportDirty={reportDirty} reportBusy={setEditorBusy} /> : <div className="card"><Empty title="Chọn tệp ảnh để xem văn bản OCR" /></div>
-          : <div className="stack">
-            {imageContent && current && <OCREditor key={`${p.project_id}:${current.media_file_id}:${resultVersion}`} project={editorProject} mediaId={current.media_file_id} reportDirty={reportDirty} reportBusy={setEditorBusy} />}
-            {p.can_edit && <UploadPanel key={p.project_id + ":upload"} project={p} onComplete={media.reload} canChangeSource={() => !editorDirty && !editorBusy} onUploading={setSourceBusy} onRecordingDirty={setRecordingDirty} onStarted={uploadStarted} />}
-          </div>}
-      </div>}
-    </>}
-    {edit && p.can_manage && !p.deleted_at && <ProjectForm project={p} onClose={() => setEdit(false)} onSaved={project.reload} />}
-  </>;
+      {tab !== "content" && sources.length > 1 && (
+        <select
+          className="media-select"
+          aria-label={"Ch\u1ecdn t\u1ec7p ngu\u1ed3n"}
+          value={current?.media_file_id ?? ""}
+          disabled={sourceBusy}
+          onChange={event => changeSource(event.target.value)}
+        >
+          {sources.map(item => (
+            <option key={item.media_file_id} value={item.media_file_id}>{item.file_name}</option>
+          ))}
+        </select>
+      )}
+      <TabList label="Nội dung dự án">
+        {[
+          { id: "overview", label: "Tổng quan dự án" },
+          {
+            id: "content",
+            label: isImage ? "Văn bản OCR" : "Bản ghi nội dung",
+          },
+          { id: "minutes", label: "Biên bản & công việc" },
+          { id: "exports", label: "Phụ đề & xuất tệp" },
+          { id: "members", label: "Thành viên" },
+          { id: "jobs", label: "Lịch sử xử lý" },
+        ].map((item) => (
+          <button
+            role="tab"
+            id={`project-tab-${item.id}`}
+            aria-controls="project-panel"
+            tabIndex={tab === item.id ? 0 : -1}
+            aria-selected={tab === item.id}
+            className={tab === item.id ? "active" : ""}
+            key={item.id}
+            disabled={sourceBusy}
+            onClick={() => changeTab(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </TabList>
+      <div id="project-panel" role="tabpanel" aria-labelledby={`project-tab-${tab}`}>
+        {tab === "overview" ? (
+          media.error ? <ErrorBox error={media.error} retry={media.reload} />
+            : media.loading && !media.data ? <Loading />
+            : <ProjectOverviewPanel project={p} media={media.data?.items ?? []} />
+        ) : tab === "content" ? (
+          <div className="project-workspace">
+            <aside className="media-column">
+              <MediaPanel
+                key={p.project_id}
+                project={p}
+                selectedId={current?.media_file_id}
+                onSelect={changeSource}
+                media={media.data?.items ?? []}
+                loading={media.loading}
+                error={media.error}
+                reload={media.reload}
+                disabled={sourceBusy || recordingDirty}
+                mediaRef={mediaRef}
+                seekTarget={seekTarget}
+                canChangeSource={canChangeSource}
+                onUploading={setSourceBusy}
+                onRecordingDirty={setRecordingDirty}
+                onProcessed={processingComplete}
+                onStarted={() => setParams({ tab: "jobs", ...(params.get("media") ? {media: params.get("media")!} : {}) })}
+              />
+            </aside>
+            <section className="editor-column">
+              {isImage ? (
+                <OCREditor
+                  mediaId={current?.media_file_id ?? params.get("media") ?? undefined}
+                  key={sourceKey}
+                  project={editorProject}
+                  reportDirty={reportDirty}
+                  navigationDirty={recordingDirty}
+                  navigationLocked={sourceBusy}
+                />
+              ) : (
+                <TranscriptEditor
+                  mediaId={current?.media_file_id ?? params.get("media") ?? undefined}
+                  key={sourceKey}
+                  project={editorProject}
+                  reportDirty={reportDirty}
+                  navigationDirty={recordingDirty}
+                  navigationLocked={sourceBusy}
+                  seek={seek}
+                  onCreateSubtitles={current?.media_kind_code === "ORIGINAL_VIDEO" ? () => changeTab("exports") : undefined}
+                />
+              )}
+            </section>
+          </div>
+        ) : tab === "minutes" ? (
+          <MinutesEditor
+            mediaId={current?.media_file_id ?? params.get("media") ?? undefined}
+            minutesId={params.get("minutes") ?? undefined}
+            onSelect={minutesId => setParams({tab: "minutes", ...(current ? {media: current.media_file_id} : {}), minutes: minutesId})}
+            key={`${sourceKey}:${params.get("minutes") ?? "latest"}`}
+            project={editorProject}
+            seek={seek}
+            reportDirty={reportDirty}
+          />
+        ) : tab === "exports" ? (
+          <ExportsPanel
+            key={sourceKey}
+            project={editorProject}
+            media={current}
+          />
+        ) : tab === "members" ? (
+          <MembersPanel project={p} />
+        ) : tab === "jobs" ? (
+          <JobsPanel project={p} />
+        ) : (
+          <Empty title="Không tìm thấy mục" />
+        )}
+      </div>
+      {edit && p.can_manage && (
+        <ProjectForm
+          project={p}
+          onClose={() => setEdit(false)}
+          onSaved={project.reload}
+        />
+      )}
+    </>
+  );
 }

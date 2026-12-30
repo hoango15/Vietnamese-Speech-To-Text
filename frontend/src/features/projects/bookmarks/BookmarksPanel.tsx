@@ -3,6 +3,7 @@ import { useId, useState, type RefObject } from "react";
 import { BookmarkPlus, Pencil, Trash2 } from "lucide-react";
 import { api } from "../../../shared/api/client";
 import { useAction } from "../../../shared/hooks/useAction";
+import { useResource } from "../../../shared/hooks/useResource";
 import { time } from "../../../shared/lib/format";
 import { Empty, ErrorBox, Loading } from "../../../shared/ui/components";
 import type { List, Media } from "../../../shared/types";
@@ -22,11 +23,10 @@ export function BookmarksPanel({ media, mediaRef, ready }: {
   ready: boolean;
 }) {
   const path = `/projects/${media.project_id}/bookmarks`;
-  const resource = useFilterList<List<Bookmark>>(`${path}?media_file_id=${encodeURIComponent(media.media_file_id)}`, [["note", "Ghi chú"], ["timestamp_ms", "Vị trí (giây)", 1000]]), action = useAction();
+  const resource = useFilterList<List<Bookmark>>(`${path}?media_file_id=${encodeURIComponent(media.media_file_id)}`, [["note","Ghi chú"],["timestamp_ms","Vị trí (giây)",1000]]), action = useAction();
   const [draft, setDraft] = useState<Draft | null>(null), [error, setError] = useState("");
   const id = useId();
   const maximum = media.duration_ms == null ? 2147483647 : Math.min(media.duration_ms, 2147483647);
-  const items = resource.data?.items.filter(item => item.media_file_id === media.media_file_id) ?? [];
   async function save(event: React.FormEvent) {
     event.preventDefault();
     if (!draft || !ready || action.busy) return;
@@ -70,9 +70,9 @@ export function BookmarksPanel({ media, mediaRef, ready }: {
       </div>
     </form>}
     {resource.filters}
-    {resource.loading ? <Loading /> : resource.error ? <ErrorBox error={resource.error} retry={resource.reload} />
-      : items.length ? <ul className="bookmark-list">
-        {items.map(item => <li key={item.bookmark_id}>
+      {resource.loading ? <Loading /> : resource.error ? <ErrorBox error={resource.error} retry={resource.reload} />
+      : resource.data?.items.length ? <ul className="bookmark-list">
+        {resource.data.items.filter(item => item.media_file_id === media.media_file_id).map(item => <li key={item.bookmark_id}>
           <div className="bookmark-heading">
             <button className="text-link" aria-label={`Mở dấu mốc tại ${time(item.timestamp_ms)}`} disabled={!ready} onClick={() => {
               if (mediaRef.current) { mediaRef.current.currentTime = item.timestamp_ms / 1000; mediaRef.current.focus(); }

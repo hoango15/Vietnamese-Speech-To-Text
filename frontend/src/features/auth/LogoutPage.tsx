@@ -1,6 +1,6 @@
 import { AudioLines, ArrowRight, Check, LogOut, Sparkle } from "lucide-react";
 import "./LogoutPage.css";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../../shared/api/client";
 import { message } from "../../shared/lib/errors";
@@ -8,12 +8,6 @@ import { ErrorBox } from "../../shared/ui/components";
 import { useAuth } from "./AuthProvider";
 
 export function LogoutPage() {
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    request.current = controller;
-    return () => controller.abort();
-  }, []);
   const { user } = useAuth();
   const location = useLocation(), navigate = useNavigate();
   const [busy, setBusy] = useState(false), [done, setDone] = useState(false), [error, setError] = useState("");
@@ -22,15 +16,11 @@ export function LogoutPage() {
   async function logout(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    const signal = request.current?.signal;
     setBusy(true); setError("");
     try {
-      const result = await api.request<{ ok: boolean } | undefined>("/auth/logout", { method: "POST", signal });
-      if (signal?.aborted) return;
-      if (result !== undefined && result?.ok !== true) throw new Error("Không thể xác nhận đăng xuất. Vui lòng thử lại.");
+      await api.request("/auth/logout", { method: "POST" });
     } catch (reason) {
-      if (!signal?.aborted) { setError(message(reason)); setBusy(false); }
-      return;
+      setError(message(reason)); setBusy(false); return;
     }
     api.setSession(null);
     setDone(true); setBusy(false);
@@ -43,7 +33,7 @@ export function LogoutPage() {
         <div className="exit-wave">
           {Array.from({ length: 2 }, (_, side) =>
             [6, 12, 25, 14, 32, 54, 37, 15, 24, 11, 18, 44, 72, 48, 22, 12, 38, 63, 27, 11, 20, 14].map(
-              (height, i) => <i key={side * 22 + i} style={{ height, animationDelay: `-${i * .17}s` }} />,
+              (height, i) => <i key={side * 22 + i} style={{ height, animationDelay: `-${i * .17}s` }} />
             ))}
         </div>
         <Sparkle className="exit-star" size={22} fill="currentColor" />

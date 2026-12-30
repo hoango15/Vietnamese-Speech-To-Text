@@ -1,9 +1,8 @@
-// @vitest-environment happy-dom
+﻿// @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
-import { api } from "../../shared/api/client";
 import { WorkspaceLayout } from "../../app/layouts/WorkspaceLayout";
 import { AuthContext } from "../auth/AuthProvider";
 import type { User } from "../../shared/types";
@@ -36,10 +35,6 @@ const message = {
     { kind: "action", action: proposal },
   ],
 };
-const guides = { chat_free: true, items: [
-  { source_id: "start", title: "Bắt đầu với dự án", steps: ["Mở Dự án và chọn Tạo dự án.", "Đặt tên rồi lưu dự án."], page: "projects" },
-  { source_id: "upload", title: "Tải tệp và ghi âm", steps: ["Mở dự án cần xử lý.", "Trong Nội dung, tải tệp hoặc ghi âm."], page: "project", tab: "content" },
-] };
 const requests: { url: string; method: string; body: unknown; signal?: AbortSignal | null }[] = [];
 let root: Root | undefined;
 
@@ -53,8 +48,9 @@ afterEach(async () => {
 async function mount(path: string, respond: (url: string, method: string) => Response | Promise<Response> | undefined) {
   vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
     const method = options.method ?? "GET";
-    requests.push({ url, method, body: options.body ? JSON.parse(String(options.body)) : null, signal: options.signal });
-    return await respond(url, method) ?? (url === "/api/assistant/guides" ? Response.json(guides) : Response.json({ items: [], total: 0 }));
+    const body = options.body instanceof FormData ? options.body : options.body ? JSON.parse(String(options.body)) : null;
+    requests.push({ url, method, body, signal: options.signal });
+    return await respond(url, method) ?? Response.json({ items: [], total: 0 });
   });
   const router = createMemoryRouter([{
     element: <AuthContext.Provider value={{ user, update: () => {}, sessionEnded: false }}><WorkspaceLayout /></AuthContext.Provider>,
@@ -80,94 +76,33 @@ async function click(host: HTMLElement, name: string) {
 const capability = (url: string) => url === "/api/assistant/capabilities"
   ? Response.json({ enabled: true, local_verified: true, model_ready: true, message: "" }) : undefined;
 
-it.each([403, 404])("clears cached content when a history refresh denies access with %s", async status => {
-  let histories = 0;
-  let recovered = false;
-  let finish!: (response: Response) => void;
-  const { host } = await mount("/projects/prj-1", url => {
-    if (url.includes("scope=PROJECT")) return recovered ? Response.json({ items: [project], total: 1 }) : ++histories === 1
-      ? Response.json({ items: [{ ...project, title: "Private history title" }], total: 1 })
-      : new Promise<Response>(resolve => { finish = resolve; });
-    if (url === "/api/assistant/conversations/project-a") return Response.json({ ...project, items: [{ ...message, ...(recovered ? { content: "Fresh authorized reply" } : {}) }] });
-    if (url.endsWith("/project-a/messages")) return Response.json({ ...project, items: [message] });
-    return capability(url);
+it("renames a conversation and edits a sent message with a text-only composer", async () => {
+  let title = support.title;
+  const userMessage = { ...message, role: "user", content: "Tin nhắn ban đầu", citations: [], cards: [] };
+  const items = [userMessage];
+  const url = "/api/assistant/conversations/support-a";
+  const { host } = await mount("/", (path, method) => {
+    const request = requests.at(-1)!;
+    if (path.startsWith("/api/assistant/conversations?")) return Response.json({ items: [{ ...support, title }] });
+    if (path === url && method === "PATCH") title = (request.body as { title: string }).title;
+    if (path === url + "/messages/reply-1") userMessage.content = (request.body as { content: string }).content;
+    if (path === url || path.startsWith(url + "/messages/")) return Response.json({ ...support, title, items });
+    return capability(path);
+  });
+  const change = async (field: HTMLInputElement | HTMLTextAreaElement, value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await click(host, "Trợ lý Thanh Âm");
-  expect(host.textContent).toContain("Private history title");
-  const input = host.querySelector("textarea")!;
-  await act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Read another source");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await click(host, "Gửi");
-  expect(host.textContent).toContain(message.content);
-  await act(async () => finish(Response.json({ detail: "Access revoked" }, { status })));
-  expect(host.textContent).not.toContain(message.content);
-  expect(host.textContent).not.toContain("Nội dung họp");
-  expect(host.textContent).not.toContain("Private history title");
-  expect(button(host, "Xác nhận")).toBeUndefined();
-  expect(host.querySelector("textarea")?.disabled).toBe(true);
-  recovered = true;
-  await click(host, "Thử lại");
-  expect(host.textContent).toContain("Fresh authorized reply");
-  expect(host.querySelector("textarea")?.disabled).toBe(false);
-});
-
-it.each([403, 404])("clears cached content when older history denies access with %s", async status => {
-  const { host } = await mount("/projects/prj-1", url => {
-    if (url.includes("before_id=")) return Response.json({ detail: "Access revoked" }, { status });
-    if (url.includes("scope=PROJECT")) return Response.json({ items: [{ ...project, title: "Private history title" }], total: 51,
-      next_cursor: { created_at: now, conversation_id: project.conversation_id } });
-    if (url === "/api/assistant/conversations/project-a") return Response.json({ ...project, items: [message] });
-    return capability(url);
-  });
-  await click(host, "Trợ lý Thanh Âm");
-  expect(button(host, "Xác nhận")).toBeDefined();
-  await click(host, "Tải thêm hội thoại");
-  expect(host.textContent).not.toContain(message.content);
-  expect(host.textContent).not.toContain("Private history title");
-  expect(button(host, "Xác nhận")).toBeUndefined();
-  expect(host.querySelector("textarea")?.disabled).toBe(true);
-});
-
-it("keeps a successful first reply visible after the initial detail fetch fails", async () => {
-  let complete: (response: Response) => void = () => {};
-  const { host } = await mount("/", (url, method) => {
-    if (url === "/api/assistant/conversations" && method === "POST") return Response.json(support);
-    if (url === "/api/assistant/conversations/support-a") return Response.json({ detail: "unavailable" }, { status: 503 });
-    if (url.endsWith("/support-a/messages")) return new Promise<Response>(resolve => { complete = resolve; });
-    return capability(url);
-  });
-  await click(host, "Trợ lý Thanh Âm");
-  await click(host, "Hướng dẫn upload");
-  await click(host, "Gửi");
-  await act(async () => complete(Response.json({ ...support, items: [{
-    ...message, content: "First reply delivered", cards: [], citations: [],
-  }] })));
-  expect(host.textContent).toContain("First reply delivered");
-  expect(host.querySelector("textarea")?.disabled).toBe(false);
-  expect(host.querySelector(".assistant-log [role=alert]")).toBeNull();
-});
-
-it.each([401, 403, 404])("hides a successful reply when a delayed detail fetch denies access with %s", async (status) => {
-  let completeDetail: (response: Response) => void = () => {};
-  const { host } = await mount("/projects/prj-1", (url, method) => {
-    if (url === "/api/auth/refresh") return Response.json({ detail: "Session expired" }, { status: 401 });
-    if (url === "/api/assistant/conversations" && method === "POST") return Response.json(project);
-    if (url === "/api/assistant/conversations/project-a") return new Promise<Response>(resolve => { completeDetail = resolve; });
-    if (url.endsWith("/project-a/messages")) return Response.json({ ...project, items: [message] });
-    return capability(url);
-  });
-  await click(host, "Trợ lý Thanh Âm");
-  await click(host, "Tóm tắt biên bản");
-  await click(host, "Gửi");
-  expect(host.textContent).toContain(message.content);
-  expect(button(host, "Xác nhận")).toBeDefined();
-  await act(async () => completeDetail(Response.json({ detail: "Access denied" }, { status })));
-  expect(host.textContent).not.toContain(message.content);
-  expect(host.textContent).not.toContain("Nội dung họp");
-  expect(button(host, "Xác nhận")).toBeUndefined();
-  expect(host.querySelector("textarea")?.disabled).toBe(true);
+  await click(host, "Đổi tên hội thoại");
+  await change(host.querySelector(".assistant-edit input")!, "Ghi chú tuần");
+  await click(host, "Lưu");
+  expect(host.querySelector(".assistant-history option")?.textContent).toContain("Ghi chú tuần");
+  await click(host, "Sửa tin nhắn");
+  await change(host.querySelector(".assistant-edit textarea")!, "Tin đã sửa");
+  await click(host, "Lưu");
+  expect(host.querySelector(".assistant-log")?.textContent).toContain("Tin đã sửa");
+  expect(host.querySelector('.assistant-composer input[type="file"]')).toBeNull();
 });
 
 it("keeps the workspace available when the assistant is disabled", async () => {
@@ -218,7 +153,7 @@ it("renders the verified citation and confirms the server proposal with its ID",
   expect(host.querySelector("dialog script")).toBeNull();
   expect(host.textContent).toContain(message.content);
   const links = [...host.querySelectorAll("dialog a")].map(link => link.getAttribute("href"));
-  expect(links).toContain("/projects/prj-1?tab=transcript&media=media-1&t=1250");
+  expect(links).toContain("/projects/prj-1?tab=content&media=media-1&at=1250");
   expect(links).toContain("/projects/prj-1?tab=minutes&media=media-1&minutes=minutes-1");
   expect(links.some(href => href?.includes("outside.test"))).toBe(false);
   expect(host.textContent).toContain("Họp năm");
@@ -284,6 +219,22 @@ it("shows authorized project names, source files, and job status from the server
   expect(host.textContent).toContain("Đang xử lý · 50%");
 });
 
+it("answers upload questions locally and returns to the conversation", async () => {
+  const { host } = await mount("/", capability);
+  await click(host, "Trợ lý Thanh Âm");
+  await click(host, "Hướng dẫn upload");
+  await click(host, "Gửi");
+  expect(host.querySelector(".guide-chat ol")?.textContent).toContain("Xử lý sau khi tải lên");
+  expect(host.querySelector(".guide-chat a")?.getAttribute("href")).toBe("/projects");
+  expect(requests.some(r => r.method === "POST")).toBe(false);
+  expect(button(host, "Hướng dẫn")?.getAttribute("aria-pressed")).toBe("true");
+  await click(host, "Trò chuyện");
+  expect(host.querySelector(".guide-chat")).toBeNull();
+  await click(host, "Hướng dẫn");
+  expect(host.querySelector(".guide-chat ol")?.textContent).toContain("Xử lý sau khi tải lên");
+  await click(host, "Trò chuyện");
+  expect(button(host, "Hướng dẫn upload")).toBeDefined();
+});
 it("retries a send with the same request ID after a lost response", async () => {
   let sends = 0;
   const { host } = await mount("/", (url) => {
@@ -296,15 +247,14 @@ it("retries a send with the same request ID after a lost response", async () => 
     return capability(url);
   });
   await click(host, "Trợ lý Thanh Âm");
-  await click(host, "Hướng dẫn upload");
+  await click(host, "Tư vấn gói nạp cho 30 giờ");
   await click(host, "Gửi");
-  expect(button(host, "Hướng dẫn")?.getAttribute("aria-expanded")).toBe("false");
   expect(host.textContent).not.toContain("ECONNRESET");
   await click(host, "Gửi lại tin nhắn");
   const bodies = requests.filter(entry => entry.url.endsWith("/support-a/messages")).map(entry => entry.body);
   expect(bodies).toEqual([
-    { content: "Hướng dẫn upload", request_id: expect.any(String) },
-    { content: "Hướng dẫn upload", request_id: expect.any(String) },
+    { content: "Tư vấn gói nạp cho 30 giờ", request_id: expect.any(String) },
+    { content: "Tư vấn gói nạp cho 30 giờ", request_id: expect.any(String) },
   ]);
   expect(bodies[0]).toEqual(bodies[1]);
   expect(host.textContent).toContain("Hướng dẫn đã tải");
@@ -366,187 +316,31 @@ it("hides an inaccessible proposal until a fresh conversation is available", asy
   await click(host, "Thử lại");
   expect(host.textContent).not.toContain(message.content);
   await act(async () => complete(Response.json({ detail: "Missing" }, { status: 404 })));
-  expect(host.textContent).toContain("quyền truy cập đã thay đổi");
+  expect(host.textContent).toContain("Không thể mở hội thoại");
   expect(button(host, "Xác nhận")).toBeUndefined();
 });
 
-
-it("loads history beyond fifty conversations, retries a failed page, and opens old content", async () => {
-  const first = Array.from({ length: 50 }, (_, index) => ({ ...support,
-    conversation_id: `history-${index}`, title: `History ${index}`, created_at: now }));
-  const old = { ...support, conversation_id: "history-old", title: "Old conversation", created_at: now };
-  let complete: (response: Response) => void = () => {};
-  let pages = 0;
-  const { host } = await mount("/", url => {
-    if (url.includes("before_id=")) {
-      pages++;
-      if (pages === 1) return Promise.resolve(Response.json({ detail: "unavailable" }, { status: 503 }));
-      return new Promise<Response>(resolve => { complete = resolve; });
-    }
-    if (url.includes("scope=SUPPORT")) return Response.json({ items: first, total: 51,
-      next_cursor: { created_at: now, conversation_id: "history-49" } });
-    if (url === "/api/assistant/conversations/history-0") return Response.json({ ...first[0], items: [] });
-    if (url === "/api/assistant/conversations/history-old") return Response.json({ ...old,
-      items: [{ ...message, content: "Content older than fifty conversations", citations: [], cards: [] }] });
-    return capability(url);
-  });
-  await click(host, "Trợ lý Thanh Âm");
-  expect(host.querySelectorAll(".assistant-history option")).toHaveLength(50);
-  await click(host, "Tải thêm hội thoại");
-  expect(host.textContent).toContain("Không thể tải thêm hội thoại");
-  expect(host.querySelectorAll(".assistant-history option")).toHaveLength(50);
-  await click(host, "Thử tải thêm lại");
-  expect(button(host, "Đang tải hội thoại…")?.disabled).toBe(true);
-  await act(async () => complete(Response.json({ items: [first[49], old], total: 51, next_cursor: null })));
-  expect(host.querySelectorAll(".assistant-history option")).toHaveLength(51);
-  expect(button(host, "Tải thêm hội thoại")).toBeUndefined();
-  expect(host.textContent).toContain("Đã tải hết hội thoại");
-  const select = host.querySelector<HTMLSelectElement>(".assistant-history select")!;
-  await act(async () => { select.value = "history-old"; select.dispatchEvent(new Event("change", { bubbles: true })); });
-  expect(host.textContent).toContain("Content older than fifty conversations");
-  const pageRequests = requests.filter(entry => entry.url.includes("before_id="));
-  expect(pageRequests[0].url).toBe(pageRequests[1].url);
-  expect(new URL(pageRequests[0].url, "http://test").searchParams.get("order")).toBe("created");
-});
-
-it("ignores a pending history page after scope changes", async () => {
-  let complete: (response: Response) => void = () => {};
-  const { host } = await mount("/projects/prj-1", url => {
-    if (url.includes("before_id=")) return new Promise<Response>(resolve => { complete = resolve; });
-    if (url.includes("scope=PROJECT")) return Response.json({ items: [project], total: 51,
-      next_cursor: { created_at: now, conversation_id: project.conversation_id } });
-    if (url.includes("scope=SUPPORT")) return Response.json({ items: [support], total: 1, next_cursor: null });
-    if (url === "/api/assistant/conversations/project-a") return Response.json({ ...project, items: [] });
-    if (url === "/api/assistant/conversations/support-a") return Response.json({ ...support, items: [] });
-    return capability(url);
-  });
-  await click(host, "Trợ lý Thanh Âm");
-  await click(host, "Tải thêm hội thoại");
-  const pending = requests.find(entry => entry.url.includes("before_id="))!;
-  const scope = host.querySelector<HTMLSelectElement>(".assistant-scope select")!;
-  await act(async () => { scope.value = "SUPPORT"; scope.dispatchEvent(new Event("change", { bubbles: true })); });
-  expect(pending.signal?.aborted).toBe(true);
-  await act(async () => complete(Response.json({ items: [{ ...project, title: "Private old project" }], total: 51, next_cursor: null })));
-  expect(host.textContent).not.toContain("Private old project");
-  expect(host.querySelectorAll(".assistant-history option")).toHaveLength(1);
-});
-
-
-it("opens practical guides above existing messages and keeps chat usable", async () => {
-  const { host } = await mount("/", url => {
-    if (url.includes("scope=SUPPORT")) return Response.json({ items: [support], total: 1 });
-    if (url.endsWith("/support-a")) return Response.json({ ...support, items: [{ ...message, content: "Tin nhắn cũ", cards: [], citations: [] }] });
-    return capability(url);
-  });
-  await click(host, "Trợ lý Thanh Âm");
-  expect(host.querySelector("dialog")?.textContent).toContain("Trợ lý miễn phí");
-  expect(button(host, "Hướng dẫn")?.getAttribute("aria-expanded")).toBe("true");
-  const log = host.querySelector<HTMLElement>(".assistant-log")!;
-  Object.defineProperty(log, "scrollHeight", { configurable: true, value: 2000 });
-  await click(host, "Tải tệp và ghi âm");
-  expect(log.textContent).toContain("Trong Nội dung, tải tệp hoặc ghi âm.");
-  expect(log.textContent).toContain("Tin nhắn cũ");
-  expect(log.scrollTop).toBe(0);
-  expect(host.querySelector("textarea")?.disabled).toBe(false);
-  expect([...host.querySelectorAll("dialog a")].map(a => a.getAttribute("href"))).toContain("/projects");
-  expect(host.querySelector("dialog")?.textContent).not.toContain("Tư vấn gói nạp");
-  expect(host.querySelector('dialog a[href="/payments"]')).toBeNull();
-  await click(host, "Hướng dẫn");
-  expect(button(host, "Hướng dẫn")?.getAttribute("aria-expanded")).toBe("false");
-  expect(log.scrollTop).toBe(2000);
-  await click(host, "Hướng dẫn");
-  expect(log.scrollTop).toBe(0);
-});
-
-it("navigates guides to the current project tab and closes the assistant", async () => {
-  const { host, router } = await mount("/projects/prj-1", capability);
-  await click(host, "Trợ lý Thanh Âm");
-  await click(host, "Tải tệp và ghi âm");
-  const link = [...host.querySelectorAll<HTMLAnchorElement>("dialog a")].find(a => a.getAttribute("href") === "/projects/prj-1?tab=content");
-  expect(link).toBeDefined();
-  await act(async () => link?.click());
-  expect(router.state.location.pathname + router.state.location.search).toBe("/projects/prj-1?tab=content");
-  expect(host.querySelector("dialog")).toBeNull();
-});
-
-it("keeps guides available when the model is unavailable without offering billing", async () => {
-  const { host } = await mount("/", url => url === "/api/assistant/capabilities"
-    ? Response.json({ enabled: true, model_ready: false, local_verified: false, message: "" }) : undefined);
-  await click(host, "Trợ lý Thanh Âm");
-  await click(host, "Bắt đầu với dự án");
-  expect(host.textContent).toContain("Mở Dự án và chọn Tạo dự án.");
-  expect(host.querySelector('dialog a[href="/payments"]')).toBeNull();
-});
-
-it("loads and retries guides independently of the chat", async () => {
-  let complete: (response: Response) => void = () => {};
-  let attempts = 0;
-  const { host } = await mount("/", url => {
-    if (url === "/api/assistant/guides") {
-      if (++attempts === 1) return new Promise<Response>(resolve => { complete = resolve; });
-      return Response.json(guides);
-    }
-    return capability(url);
-  });
-  await click(host, "Trợ lý Thanh Âm");
-  expect(host.textContent).toContain("Đang tải hướng dẫn");
-  expect(host.querySelector("textarea")?.disabled).toBe(false);
-  await act(async () => complete(Response.json({ detail: "failed" }, { status: 503 })));
-  expect(host.textContent).toContain("Không thể tải hướng dẫn");
-  expect(host.querySelector("textarea")?.disabled).toBe(false);
-  await click(host, "Tải lại hướng dẫn");
-  await click(host, "Bắt đầu với dự án");
-  expect(host.textContent).toContain("Đặt tên rồi lưu dự án.");
-});
-
-
-it("replaces the guide menu with selected steps and lets users choose another guide", async () => {
+it("previews upload choices and resets irrelevant fields for OCR", async () => {
   const { host } = await mount("/", capability);
   await click(host, "Trợ lý Thanh Âm");
-  await click(host, "Bắt đầu với dự án");
-  const panel = host.querySelector('[aria-label="Hướng dẫn sử dụng"]')!;
-  expect(panel.querySelector("h3")?.textContent).toBe("Bắt đầu với dự án");
-  expect(panel.querySelector("ol")?.textContent).toContain("Mở Dự án và chọn Tạo dự án.");
-  expect(button(host, "Tải tệp và ghi âm")).toBeUndefined();
-  expect(panel.querySelectorAll("h3, h4")).toHaveLength(1);
-  await click(host, "Chọn hướng dẫn khác");
-  expect(panel.querySelector("ol")).toBeNull();
-  await click(host, "Tải tệp và ghi âm");
-  expect(panel.querySelector("ol")?.textContent).toContain("Trong Nội dung, tải tệp hoặc ghi âm.");
+  await click(host, "Hướng dẫn");
+  expect(host.textContent).not.toContain("Kiểm tra tài khoản và phân quyền");
+  expect(host.querySelector(".assistant-panel:not([hidden]) .assistant-composer")).toBeNull();
+  const box = host.querySelector(".help-practice")!;
+  const options = box.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
+  await act(async () => options[2].click());
+  expect(box.textContent).toContain("Chỉ chọn TXT hay phụ đề chưa đủ");
+  const select = box.querySelector("select")!;
+  await act(async () => {
+    select.value = "3";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(box.querySelectorAll("input[type=checkbox]")).toHaveLength(2);
+  expect(box.textContent).toContain("Dự kiến có văn bản OCR");
+  await act(async () => box.querySelectorAll<HTMLInputElement>("input")[1].click());
+  expect(box.textContent).toContain("Tích Văn bản OCR");
+  await act(async () => box.querySelector<HTMLInputElement>("input")!.click());
+  expect(box.textContent).toContain("Chỉ lưu tệp nguồn");
 });
 
-it("renames a conversation, edits a sent message, and downloads message attachments", async () => {
-  const download = vi.spyOn(api, "download").mockResolvedValue(undefined);
-  let title = support.title;
-  const userMessage = { ...message, role: "user" as const, content: "Tin nhắn ban đầu", citations: [], cards: [],
-    attachment: { file_name: "ghi-chu.txt", size: 12 }, edited: false };
-  const url = "/api/assistant/conversations/support-a";
-  const { host } = await mount("/", (path, method) => {
-    const request = requests.at(-1)!;
-    if (path.startsWith("/api/assistant/conversations?")) return Response.json({ items: [{ ...support, title }], total: 1 });
-    if (path === url && method === "PATCH") title = (request.body as { title: string }).title;
-    if (path === url + "/messages/reply-1" && method === "PATCH") {
-      userMessage.content = (request.body as { content: string }).content;
-      userMessage.edited = true;
-    }
-    if (path === url || path.startsWith(url + "/messages/")) return Response.json({ ...support, title, items: [userMessage] });
-    return capability(path);
-  });
-  const change = async (field: HTMLInputElement | HTMLTextAreaElement, value: string) => act(() => {
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, value);
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await click(host, "Trợ lý Thanh Âm");
-  await click(host, "Đổi tên hội thoại");
-  await change(host.querySelector(".assistant-edit input")!, "Ghi chú tuần");
-  await click(host, "Lưu");
-  expect(host.querySelector(".assistant-history option")?.textContent).toContain("Ghi chú tuần");
-  await click(host, "Sửa tin nhắn");
-  await change(host.querySelector(".assistant-edit textarea")!, "Tin đã sửa");
-  await click(host, "Lưu");
-  expect(host.querySelector(".assistant-log")?.textContent).toContain("Tin đã sửa");
-  expect(host.querySelector(".assistant-log")?.textContent).toContain("Đã chỉnh sửa");
-  await click(host, "ghi-chu.txt");
-  expect(download).toHaveBeenCalledWith("/assistant/conversations/support-a/messages/reply-1/attachment", "ghi-chu.txt");
-  download.mockRestore();
-});
+

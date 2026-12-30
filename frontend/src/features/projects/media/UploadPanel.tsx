@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ocrTranslationHint } from "../ocr/translation";
 import { FolderOpen, Pause, UploadCloud, X } from "lucide-react";
 import { api } from "../../../shared/api/client";
-import { uploadChunks, UploadSessionClosedError } from "./upload";
+import { uploadChunks } from "./upload";
 import type { Capabilities, Job, Media, Project, Upload } from "../../../shared/types";
 import { bytes } from "../../../shared/lib/format";
 import { ErrorBox } from "../../../shared/ui/components";
@@ -31,29 +31,29 @@ export function UploadPanel({
   onComplete,
   canChangeSource,
   onUploading,
-  onRecordingDirty,
   onStarted,
+  onRecordingDirty,
 }: {
   project: Project;
+  hasSource: boolean;
   onComplete: () => void;
   canChangeSource: () => boolean;
   onUploading: (busy: boolean) => void;
-  onRecordingDirty?: (dirty: boolean) => void;
   onStarted?: (job: Job) => void;
+  onRecordingDirty?: (dirty: boolean) => void;
 }) {
   const { user } = useAuth(),
     key = `thanh-am-upload:${user?.user_id}:${project.project_id}`,
     [saved, setSaved] = useState<SavedUpload | null>(() => {
       try {
-        const value = JSON.parse(localStorage.getItem(key) ?? "null");
-        return value && typeof value.id === "string" && value.id.length > 0 &&
-          typeof value.name === "string" && Number.isSafeInteger(value.size) && value.size > 0 &&
-          Number.isFinite(value.lastModified) && value.lastModified >= 0 ? value as SavedUpload : null;
+        return JSON.parse(localStorage.getItem(key) ?? "null");
       } catch {
         return null;
       }
     }),
     [remaining, setRemaining] = useState<File[]>([]),
+    [navigationJob, setNavigationJob] = useState<Job | null>(null),
+    [lastJob, setLastJob] = useState<Job | null>(null),
     [file, setFile] = useState<File | null>(null),
     [progress, setProgress] = useState(0),
     [uploading, setBusy] = useState(false),
@@ -61,7 +61,7 @@ export function UploadPanel({
     [error, setError] = useState(""),
     [drag, setDrag] = useState(false),
     [status, setStatus] = useState(""),
-    [automatic, setAutomatic] = useState(false),
+    [automatic, setAutomatic] = useState(true),
     [billingMode, setBillingMode] = useState<"free" | "paid">("free"),
     [transcript, setTranscript] = useState(true),
     [subtitles, setSubtitles] = useState(true),
@@ -69,36 +69,36 @@ export function UploadPanel({
     [speakerPreference, setDiarization] = useState(true),
     [speakerCount, setSpeakerCount] = useState(""),
     [pendingMedia, setPendingMedia] = useState<Media | null>(null),
-    [navigationJob, setNavigationJob] = useState<Job | null>(null),
-    [lastJob, setLastJob] = useState<Job | null>(null),
-    [checkouts, setCheckouts] = useState<{ name: string; url: string }[]>([]),
     [recordingActive, setRecordingActive] = useState(false),
     [savedRecording, setSavedRecording] = useState<File | null>(null),
+    [checkouts, setCheckouts] = useState<{ name: string; url: string }[]>([]),
     controller = useRef<AbortController | null>(null),
-    active = useRef(true), pending = useRef(false), cancelPending = useRef(false),
     input = useRef<HTMLInputElement>(null),
     notice = useNotice();
   const busy = uploading || canceling;
   const capabilities = useResource<Capabilities>("/system/capabilities");
   const diarization = speakerPreference && !!capabilities.data?.diarization;
-  const image = pendingMedia ? pendingMedia.media_kind_code === "ORIGINAL_IMAGE"
-    : file ? mimeTypes[file.name.split(".").at(-1)?.toLowerCase() ?? ""]?.startsWith("image/")
-    : project.project_type === "IMAGE";
-  const chooseBilling = capabilities.data?.billing_enabled && user?.user_role_code !== "ADMIN";
   const prefixes = project.project_type === "VIDEO" ? ["video/"]
     : project.project_type === "IMAGE" ? ["image/"]
     : project.project_type === "AUDIO" ? ["audio/"]
     : project.project_type === "LECTURE" ? ["video/", "audio/"]
     : ["video/", "audio/", "image/"];
   const extensions = Object.keys(mimeTypes).filter(extension => prefixes.some(prefix => mimeTypes[extension].startsWith(prefix)));
-  useEffect(() => { active.current = true; return () => { active.current = false; controller.current?.abort(); }; }, []);
+  const image = pendingMedia ? pendingMedia.media_kind_code === "ORIGINAL_IMAGE"
+    : file ? mimeTypes[file.name.split(".").at(-1)?.toLowerCase() ?? ""]?.startsWith("image/")
+    : project.project_type === "IMAGE";
+  const chooseBilling = capabilities.data?.billing_enabled && user?.user_role_code !== "ADMIN";
+  useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
     onUploading(busy);
     return () => onUploading(false);
   }, [busy, onUploading]);
   useEffect(() => {
-    if (!busy && navigationJob && !checkouts.length) { setNavigationJob(null); onStarted?.(navigationJob); }
-  }, [busy, navigationJob, onStarted, checkouts.length]);
+    if (!busy && navigationJob) {
+      setNavigationJob(null);
+      onStarted?.(navigationJob);
+    }
+  }, [busy, navigationJob, onStarted]);
   function fileError(file: File) {
     if (!extensions.includes(file.name.split(".").at(-1)?.toLowerCase() ?? ""))
       return "Loại tệp không phù hợp với dự án. Chọn định dạng được liệt kê bên dưới.";
@@ -109,7 +109,7 @@ export function UploadPanel({
   }
   function choose(files: ArrayLike<File> | null) {
     const file = files?.[0];
-    if (!file || busy || recordingActive || !!pendingMedia || !project.can_edit || project.deleted_at) return false;
+    if (!file || busy || recordingActive || pendingMedia) return false;
     if (
       saved &&
       (saved.name !== file.name ||
@@ -125,9 +125,10 @@ export function UploadPanel({
       return false;
     }
     setFile(file);
-    setLastJob(null);
     setStatus("Sẵn sàng tải lên");
+    setLastJob(null);
     setRemaining(Array.from(files ?? []).slice(1));
+    setPendingMedia(null);
     setError("");
     return true;
   }
@@ -141,65 +142,69 @@ export function UploadPanel({
       /* Upload still works when browser storage is unavailable. */
     }
   }
-  function processingError(isImage: boolean) {
-    if (capabilities.loading || capabilities.error || !capabilities.data) return "Chưa tải được khả năng xử lý. Hãy thử lại hoặc chỉ tải tệp lên.";
-    if (isImage) return !capabilities.data.ocr ? "OCR chưa sẵn sàng trên máy chủ." : !transcript ? "Chọn văn bản OCR trước khi xử lý ảnh." : "";
-    if (!(capabilities.data.asr || (chooseBilling && billingMode === "paid"))) return "Nhận dạng giọng nói chưa sẵn sàng trên máy chủ.";
-    if (!minutes && !diarization) return "Chọn ít nhất một tùy chọn: phân biệt người nói hoặc tạo biên bản.";
-    if (diarization && speakerCount.trim() && (!Number.isInteger(Number(speakerCount)) || Number(speakerCount) < 1 || Number(speakerCount) > 20))
-      return "Số người nói phải là số nguyên từ 1 đến 20.";
-    return "";
-  }
-  async function queue(media: Media, signal: AbortSignal) {
-    signal.throwIfAborted();
+  async function queue(media: Media) {
     const isImage = media.media_kind_code === "ORIGINAL_IMAGE";
+    if (isImage && !transcript)
+      throw new Error("Chọn ít nhất một đầu ra trước khi xử lý.");
     const validation = processingError(isImage);
     if (validation) throw new Error(validation);
-    const job = await startProcessing(project.project_id, {
-      media_file_id: media.media_file_id,
-      is_minutes_requested: !isImage && minutes,
-      is_diarization_requested: !isImage && diarization,
-      ...(!isImage && chooseBilling ? { billing_mode: billingMode } : {}),
-      ...(!isImage && diarization && speakerCount.trim() ? { expected_speaker_count: Number(speakerCount) } : {}),
-      requested_exports: [...(transcript ? ["TXT"] : []), ...(!isImage && subtitles ? ["SRT", "VTT"] : [])],
+    if (!(isImage ? capabilities.data?.ocr : chooseBilling || capabilities.data?.asr))
+      throw new Error(isImage ? "OCR chưa sẵn sàng. Kiểm tra Tesseract và dữ liệu ngôn ngữ trên máy chủ."
+        : "Whisper chưa sẵn sàng. Kiểm tra model, FFmpeg hoặc cấu hình ASR theo README.");
+    return startProcessing(project.project_id, { media_file_id: media.media_file_id, is_minutes_requested: !isImage && minutes,
+        ...(!isImage && chooseBilling ? { billing_mode: billingMode } : {}),
+        is_diarization_requested: !isImage && diarization,
+        ...(!isImage && diarization && speakerCount.trim() ? { expected_speaker_count: Number(speakerCount) } : {}),
+        requested_exports: [...(transcript ? ["TXT"] : []), ...(!isImage && subtitles ? ["SRT", "VTT"] : [])],
     });
-    signal.throwIfAborted();
-    if (job?.project_id !== project.project_id || job?.media_file_id !== media.media_file_id || !job.job_id)
-      throw new Error("Máy chủ trả về tác vụ không hợp lệ. Hãy kiểm tra lịch sử xử lý trước khi thử lại.");
-    return job;
   }
   function offerCheckout(error: unknown, name: string) {
     if (!(error instanceof PaymentRequiredError)) return false;
     setCheckouts(items => [...items, { name, url: error.checkoutUrl }]);
     setPendingMedia(null);
-    notice("Tệp đã tải lên. Xem báo giá và xác nhận trước khi xử lý.");
+    notice("Tệp đã tải lên. Xem báo giá và thanh toán để bắt đầu xử lý.");
     return true;
   }
+  function processingError(isImage: boolean) {
+    if (isImage) return "";
+    if (!minutes && !diarization)
+      return "Chọn ít nhất một tùy chọn: phân biệt người nói hoặc tạo biên bản.";
+    if (diarization && speakerCount.trim() && (!Number.isInteger(Number(speakerCount)) || Number(speakerCount) < 1 || Number(speakerCount) > 20))
+      return "Số người nói phải là số nguyên từ 1 đến 20.";
+    return "";
+  }
   async function retryProcess() {
-    if (!pendingMedia || busy || pending.current || !project.can_edit || project.deleted_at) return;
-    if (!canChangeSource()) { setError("Hãy lưu hoặc bỏ các chỉnh sửa nội dung trước khi xử lý."); return; }
-    pending.current = true; setBusy(true); setError("");
-    const request = new AbortController(); controller.current = request;
+    if (!pendingMedia || busy) return;
+    setBusy(true);
+    setError("");
     try {
-      const job = await queue(pendingMedia, request.signal);
-      setPendingMedia(null); setLastJob(job);
+      const job = await queue(pendingMedia);
+      setPendingMedia(null);
+      setLastJob(job);
       if (!file && !remaining.length) setNavigationJob(job);
-      notice("Đã tạo tác vụ. Xem tiến trình trong lịch sử xử lý.");
-    } catch (error) {
-      if (active.current && !request.signal.aborted && !offerCheckout(error, pendingMedia.file_name)) setError(message(error));
-    } finally { pending.current = false; if (active.current) setBusy(false); }
+      notice("Đã tạo tác vụ. Tiến trình được lưu trong lịch sử xử lý.");
+    } catch (error) { if (!offerCheckout(error, pendingMedia.file_name)) setError(message(error)); }
+    finally { setBusy(false); }
   }
   async function start() {
-    if (!file || busy || pending.current || cancelPending.current || pendingMedia || recordingActive || !project.can_edit || project.deleted_at) return;
+    if (!file || busy || recordingActive || pendingMedia) return;
     if (!canChangeSource()) {
       setError(
         "Hãy lưu hoặc bỏ các chỉnh sửa nội dung trước khi thay đổi tệp nguồn.",
       );
       return;
     }
-    const validation = [file, ...remaining].map(item => fileError(item) || (automatic ? processingError(mimeTypes[item.name.split(".").at(-1)?.toLowerCase() ?? ""]?.startsWith("image/") ?? false) : "")).find(Boolean);
+    const validation = fileError(file);
     if (validation) {
       setError(validation);
+      return;
+    }
+    if (automatic && image && !transcript) {
+      setError("Chọn ít nhất một đầu ra trước khi xử lý.");
+      return;
+    }
+    if (automatic && processingError(!!image)) {
+      setError(processingError(!!image));
       return;
     }
     setError("");
@@ -211,16 +216,16 @@ export function UploadPanel({
       setError("Chọn tệp video, âm thanh hoặc hình ảnh được hỗ trợ.");
       return;
     }
-    pending.current = true;
     setBusy(true);
-    const request = new AbortController();
-    controller.current = request;
+    controller.current = new AbortController();
+    setStatus("Đang tải lên…");
+    let completedJob = lastJob;
     const batch = [file, ...remaining];
     try {
       for (let index = 0; index < batch.length; index++) {
         const file = batch[index];
         const mime = file.type || mimeTypes[file.name.split(".").at(-1)?.toLowerCase() ?? ""];
-        const validation = fileError(file);
+        const validation = fileError(file) || (automatic ? processingError(mime.startsWith("image/")) : "");
         if (validation) throw new Error(validation);
         setFile(file);
         setStatus("Đang tải lên: " + file.name);
@@ -235,9 +240,8 @@ export function UploadPanel({
               mime_type: mime,
               expected_size_bytes: file.size,
             },
-            signal: request.signal,
+            signal: controller.current.signal,
           });
-          request.signal.throwIfAborted();
           session = {
             id: created.upload_id,
             name: file.name,
@@ -250,18 +254,15 @@ export function UploadPanel({
           api,
           session.id,
           file,
-          request.signal,
+          controller.current.signal,
           setProgress,
         );
-        request.signal.throwIfAborted();
+        controller.current.signal.throwIfAborted();
         setStatus("Đang hoàn tất tệp: " + file.name);
         const completed = await api.request<Media>(`/uploads/${session.id}/complete`, {
           method: "POST",
-          signal: request.signal,
+          signal: controller.current.signal,
         });
-        request.signal.throwIfAborted();
-        if (!completed?.media_file_id || completed.project_id !== project.project_id || !completed.media_kind_code?.startsWith("ORIGINAL_"))
-          throw new Error("Máy chủ trả về tệp nguồn không hợp lệ cho dự án.");
         persist(null);
         setSavedRecording(file);
         setFile(batch[index + 1] ?? null);
@@ -272,38 +273,35 @@ export function UploadPanel({
         if (automatic) {
           setPendingMedia(completed);
           try {
-            const job = await queue(completed, request.signal);
-            setPendingMedia(null); setLastJob(job);
-            if (index === batch.length - 1) setNavigationJob(job);
-            notice("Đã tải tệp và tạo tác vụ xử lý.");
+            const job = await queue(completed);
+            setPendingMedia(null);
+            completedJob = job;
+            setLastJob(job);
+            notice("Đã tải tệp và tạo tác vụ. Tiến trình được lưu trong lịch sử xử lý.");
           } catch (error) {
-            if (request.signal.aborted) throw error;
-            if (!offerCheckout(error, file.name)) { setError("Tệp đã tải lên, chưa xác nhận được tác vụ. Kiểm tra lịch sử xử lý trước khi thử lại. " + message(error)); break; }
+            if (!offerCheckout(error, file.name)) {
+              setError("Tệp đã tải lên, chưa tạo được tác vụ. " + message(error));
+              break;
+            }
           }
-        } else notice("Đã tải tệp lên.");
+        } else notice("Đã tải tệp lên. Bạn có thể bắt đầu xử lý.");
+        if (index === batch.length - 1 && completedJob) setNavigationJob(completedJob);
       }
     } catch (error) {
-      if (!active.current) return;
-      if (error instanceof UploadSessionClosedError) persist(null);
       if ((error as Error).name === "AbortError") setStatus("Đã tạm dừng");
       else { setStatus("Tải lên thất bại"); setError(message(error)); }
     } finally {
-      pending.current = false;
-      if (active.current) setBusy(false);
+      setBusy(false);
     }
   }
   async function cancel() {
-    if (cancelPending.current) return;
-    cancelPending.current = true;
+    if (canceling) return;
     controller.current?.abort();
-    const request = new AbortController();
-    controller.current = request;
     setCanceling(true);
     setStatus("Đang hủy phiên…");
     try {
       if (saved)
-        await api.request("/uploads/" + saved.id, { method: "DELETE", signal: request.signal });
-      request.signal.throwIfAborted();
+        await api.request("/uploads/" + saved.id, { method: "DELETE" });
       persist(null);
       setFile(null);
       setRemaining([]);
@@ -311,15 +309,12 @@ export function UploadPanel({
       setError("");
       setStatus("Đã hủy phiên");
     } catch (error) {
-      if (!active.current) return;
       setError(message(error));
       setStatus("Hủy phiên thất bại");
     } finally {
-      cancelPending.current = false;
-      if (active.current) setCanceling(false);
+      setCanceling(false);
     }
   }
-  if (!project.can_edit || project.deleted_at) return null;
   return (
     <div className="card upload-card">
       {project.can_edit && project.project_type !== "VIDEO" && project.project_type !== "IMAGE" && <RecordingPanel
@@ -329,19 +324,14 @@ export function UploadPanel({
           if (meeting) setMinutes(true);
           return true;
         }}
+        onDiscard={recorded => { if (file === recorded && !saved) { setFile(null); setStatus(""); } }}
+        onDirty={onRecordingDirty} onActive={setRecordingActive} savedFile={savedRecording}
         captionRequest={async (audio, signal) => {
           const body = new FormData();
           body.append("audio", audio, "caption.audio");
           const result = await api.request<{ text: string }>(`/projects/${project.project_id}/live-captions`, { method: "POST", body, signal });
           return result.text;
         }}
-        onDiscard={recorded => {
-          if (file === recorded && !saved) {
-            setFile(null);
-            setStatus("");
-          }
-        }}
-        onDirty={onRecordingDirty} onActive={setRecordingActive} savedFile={savedRecording}
         disabled={busy || !!saved || !!pendingMedia} maxBytes={capabilities.data?.max_upload_bytes ?? 100 * 1024 * 1024}
         language={project.language_code}
       />}
@@ -354,7 +344,7 @@ export function UploadPanel({
         aria-label="Tệp nguồn từ máy tính"
         tabIndex={-1}
         accept={extensions.map(extension => "." + extension).join(",")}
-        disabled={busy || recordingActive || !!pendingMedia}
+        disabled={busy || recordingActive}
         onChange={(event) => {
           choose(event.target.files);
           event.target.value = "";
@@ -364,10 +354,10 @@ export function UploadPanel({
         className={"upload-drop " + (drag ? "drag" : "")}
         role="group"
         aria-label="Kéo thả hoặc chọn tệp nguồn"
-        aria-disabled={busy || recordingActive || !!pendingMedia}
+        aria-disabled={busy || recordingActive}
         onDragOver={(event) => {
           event.preventDefault();
-          if (!busy && !recordingActive && !pendingMedia) setDrag(true);
+          if (!busy && !recordingActive) setDrag(true);
         }}
         onDragLeave={() => setDrag(false)}
         onDrop={(event) => {
@@ -381,7 +371,7 @@ export function UploadPanel({
         <button
           type="button"
           className="button secondary small"
-          disabled={busy || recordingActive || !!pendingMedia}
+          disabled={busy || recordingActive}
           onClick={() => input.current?.click()}
         >
           <FolderOpen size={16} />
@@ -401,38 +391,49 @@ export function UploadPanel({
           Phiên tải dở được giữ lại. Chọn lại tệp gốc để tiếp tục.
         </p>
       )}
-      <fieldset className="stack upload-options" disabled={busy || recordingActive}>
-        <label className="checkbox-label"><input type="checkbox" aria-label="Xử lý sau khi tải lên" checked={automatic} onChange={event => setAutomatic(event.target.checked)} />Xử lý sau khi tải lên</label>
+      <fieldset disabled={busy || recordingActive} className="stack">
+        <label className="checkbox-label"><input type="checkbox" aria-label="Xử lý sau khi tải lên"
+          checked={automatic} onChange={event => setAutomatic(event.target.checked)} />Xử lý sau khi tải lên</label>
         {automatic && <>
+          <strong>Đầu ra cần tạo</strong>
           {image && <p className="provider-note">{ocrTranslationHint(project.language_code)}</p>}
-          <label className="checkbox-label"><input type="checkbox" aria-label="Văn bản TXT" checked={transcript} onChange={event => setTranscript(event.target.checked)} />{image ? "Văn bản OCR (TXT)" : "Bản ghi (TXT)"}</label>
+          <label className="checkbox-label"><input type="checkbox" checked={transcript}
+            onChange={event => setTranscript(event.target.checked)} />{image ? "Văn bản OCR (TXT)" : "Transcript (TXT)"}</label>
           {!image && <>
-            {chooseBilling && <label>Hình thức xử lý<select aria-label="Hình thức xử lý" value={billingMode} onChange={event => setBillingMode(event.target.value as "free" | "paid")}>
-              <option value="free">Miễn phí</option><option value="paid">Trả phí · xác nhận báo giá trước</option>
-            </select></label>}
-            <label className="checkbox-label"><input type="checkbox" aria-label="Tự phân biệt người nói" checked={diarization} disabled={!capabilities.data?.diarization} onChange={event => setDiarization(event.target.checked)} />Tự phân biệt người nói</label>
-            {diarization && <label>Số người nói (tùy chọn)<input type="number" aria-label="Số người nói" min="1" max="20" step="1" value={speakerCount} onChange={event => setSpeakerCount(event.target.value)} /></label>}
-            <label className="checkbox-label"><input type="checkbox" aria-label="Phụ đề (SRT, VTT)" checked={subtitles} onChange={event => setSubtitles(event.target.checked)} />Phụ đề (SRT, VTT)</label>
-            <label className="checkbox-label"><input type="checkbox" aria-label="Biên bản cuộc họp" checked={minutes} onChange={event => setMinutes(event.target.checked)} />Biên bản cuộc họp</label>
+            {chooseBilling && <label>Hình thức xử lý
+              <select value={billingMode} onChange={event => setBillingMode(event.target.value as typeof billingMode)}>
+                <option value="free">Miễn phí · Colab</option>
+                <option value="paid">Trả phí bằng điểm Redis · API nhận dạng</option>
+              </select>
+            </label>}
+            <label className="checkbox-label"><input type="checkbox" aria-label="Tự phân biệt người nói"
+              checked={diarization} disabled={!capabilities.data?.diarization}
+              onChange={event => setDiarization(event.target.checked)} />Tự phân biệt người nói trong từng tệp</label>
+            {capabilities.data && !capabilities.data.diarization &&
+              <p className="muted small-text">Worker chưa sẵn sàng để tự phân biệt người nói.</p>}
+            {diarization && <label>Số người nói (tùy chọn)
+              <input type="number" aria-label="Số người nói" min="1" max="20" step="1" placeholder="Tự ước lượng"
+                value={speakerCount} onChange={event => setSpeakerCount(event.target.value)} />
+            </label>}
+            <label className="checkbox-label"><input type="checkbox" checked={subtitles}
+              onChange={event => setSubtitles(event.target.checked)} />Phụ đề (SRT, VTT)</label>
+            <label className="checkbox-label"><input type="checkbox" checked={minutes}
+              onChange={event => setMinutes(event.target.checked)} />Biên bản cuộc họp</label>
+            <p className="muted small-text">Bản ghi có thời gian luôn được lưu để chỉnh sửa và tạo lại kết quả.</p>
           </>}
-          <p className="muted small-text">Bản ghi có thời gian luôn được lưu. Tùy chọn TXT, SRT và VTT chọn tệp xuất thêm.</p>
-          {!image && capabilities.data?.asr_provider === "colab" && <p className="provider-note">Âm thanh có thể được gửi tới Colab đã cấu hình để nhận dạng.</p>}
-          {!image && minutes && capabilities.data?.llm && <p className="provider-note">Nội dung bản ghi có thể được gửi đến dịch vụ AI đã cấu hình để tạo biên bản.</p>}
+          {capabilities.data?.asr_provider === "colab" && !image && <p className="provider-note">Lượt miễn phí có thể gửi âm thanh đến Colab. Lượt tính phí yêu cầu xác nhận báo giá trước khi xử lý.</p>}
+          {minutes && capabilities.data?.llm && !image && <p className="provider-note">Nội dung bản ghi sẽ được gửi tới dịch vụ AI đã cấu hình để tạo tóm tắt.</p>}
         </>}
       </fieldset>
-      {automatic && capabilities.error && <ErrorBox error={capabilities.error} retry={capabilities.reload} />}
-      {!busy && checkouts.length > 0 && <div className="stack upload-checkouts"><p>Tệp đã tải lên. Mở báo giá cho từng tệp để xác nhận xử lý.</p>
-        {checkouts.map((checkout, index) => <a className="text-link" key={index} href={checkout.url} target="_blank" rel="noreferrer">Xem báo giá: {checkout.name} (mở tab mới)</a>)}
-      </div>}
-      {lastJob && !busy && <a className="text-link" href={`/projects/${project.project_id}?tab=jobs&media=${encodeURIComponent(lastJob.media_file_id)}`}>Xem lịch sử xử lý</a>}
-      {pendingMedia && !busy && <div className="stack">
-        <a className="text-link" href={`/projects/${project.project_id}?tab=jobs&media=${encodeURIComponent(pendingMedia.media_file_id)}`}>Kiểm tra lịch sử xử lý trước khi thử lại</a>
-        <div className="row-actions"><button className="button secondary small" onClick={retryProcess}>Thử tạo tác vụ</button>
-          <button className="button secondary small" onClick={() => { setPendingMedia(null); setError(""); setStatus("Đã giữ tệp nguồn. Bạn có thể xử lý sau hoặc tiếp tục tải các tệp còn lại."); }}>Chỉ giữ tệp đã tải</button>
-        </div>
-      </div>}
-      {pendingMedia && busy && <p role="status">Đang tạo tác vụ…</p>}
       {error && <ErrorBox error={error} />}{" "}
+      {!busy && checkouts.length > 0 && <div className="upload-checkouts stack">
+        <p>Tệp đã tải lên. Mở báo giá cho từng tệp để xác nhận xử lý.</p>
+        {checkouts.map((checkout, index) => <a key={index} className="text-link" href={checkout.url} target="_blank" rel="noreferrer">
+          Thanh toán {checkout.name} (mở tab mới)
+        </a>)}
+      </div>}
+      {pendingMedia && !busy && <button className="button secondary small" onClick={retryProcess}>Thử tạo tác vụ</button>}
+      {busy && pendingMedia && <p role="status">Đang tạo tác vụ…</p>}
       {!pendingMedia && (busy || progress > 0) && (
         <>
           <div className="progress" role="progressbar" aria-label="Tiến độ tải tệp" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
@@ -441,7 +442,7 @@ export function UploadPanel({
           <p className="small-text muted">Đã tải {progress}%</p>
         </>
       )}
-      <p className="small-text muted" role="status">{canceling ? "Đang hủy phiên…" : status || (saved ? "Phiên tải đang tạm dừng" : "Chưa chọn tệp")}</p>
+      {!pendingMedia && <p className="small-text muted" role="status">{canceling ? "Đang hủy phiên…" : status || (saved ? "Phiên tải đang tạm dừng" : "Chưa chọn tệp")}</p>}
       <div className="row-actions">
         {busy ? !pendingMedia && (
           <button

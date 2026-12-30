@@ -8,7 +8,5 @@ coverage
 .git
 .env
 .env.*
-**/.env
-**/.env.*
 *.tsbuildinfo
 *.log
